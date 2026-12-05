@@ -40,6 +40,8 @@ export const PLAYER_COLORS: readonly Color[] = [
 const MAX_UNITS_PER_MODEL = 600;
 /** Radius of the selection ring relative to the unit. */
 const RING_SCALE = 1.6;
+/** Initial number of selection rings; grows on demand in setSelected. */
+const INITIAL_RING_CAPACITY = 64;
 
 interface UnitSlot {
   unit: Unit;
@@ -63,7 +65,11 @@ export class UnitsView {
   private readonly accentMeshes = new Map<string, InstancedMesh>();
   private readonly slots = new Map<number, UnitSlot>();
   private readonly freeSlots = new Map<string, number[]>();
-  private readonly ringMesh: InstancedMesh;
+  private readonly bodyMaterial: MeshStandardMaterial;
+  private readonly accentMaterial: MeshStandardMaterial;
+  private ringMesh: InstancedMesh;
+  private ringCapacity = INITIAL_RING_CAPACITY;
+  private selectedUnits: readonly Unit[] = [];
   private readonly markerPool: Mesh[] = [];
   private readonly markers: Marker[] = [];
 
@@ -80,8 +86,10 @@ export class UnitsView {
     this.root.name = "units";
     this.models = buildUnitModels();
 
-    const bodyMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.02 });
-    const accentMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
+    this.bodyMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.02 });
+    this.accentMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
+    const bodyMaterial = this.bodyMaterial;
+    const accentMaterial = this.accentMaterial;
 
     for (const [modelName, model] of Object.entries(this.models)) {
       const body = new InstancedMesh(model.body, bodyMaterial, MAX_UNITS_PER_MODEL);
@@ -105,18 +113,7 @@ export class UnitsView {
     }
 
     // Selection rings: one flat ring per selected unit.
-    const ringGeometry = new RingGeometry(0.85, 1.05, 28);
-    ringGeometry.rotateX(-Math.PI / 2);
-    this.ringMesh = new InstancedMesh(
-      ringGeometry,
-      new MeshBasicMaterial({ color: new Color("#7dff6a"), transparent: true, opacity: 0.9, depthWrite: false }),
-      64,
-    );
-    this.ringMesh.name = "selection-rings";
-    this.ringMesh.count = 0;
-    this.ringMesh.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.ringMesh.frustumCulled = false;
-    this.root.add(this.ringMesh);
+    this.ringMesh = this.buildRingMesh(INITIAL_RING_CAPACITY);
 
     // Move-order markers: a pool of flat rings that grow and fade.
     const markerGeometry = new RingGeometry(0.7, 1, 24);
@@ -153,12 +150,55 @@ export class UnitsView {
     this.addMarker(x, z, timeSeconds, "#ff5a3c");
   }
 
+  private buildRingMesh(capacity: number): InstancedMesh {
+    const ringGeometry = new RingGeometry(0.85, 1.05, 28);
+    ringGeometry.rotateX(-Math.PI / 2);
+    const mesh = new InstancedMesh(
+      ringGeometry,
+      new MeshBasicMaterial({ color: new Color("#7dff6a"), transparent: true, opacity: 0.9, depthWrite: false }),
+      capacity,
+    );
+    mesh.name = "selection-rings";
+    mesh.count = 0;
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    this.root.add(mesh);
+    return mesh;
+  }
+
+  /** Grows the selection ring mesh when more units are selected than it can hold. */
+  private ensureRingCapacity(needed: number): void {
+    if (needed <= this.ringCapacity) return;
+    const capacity = Math.max(needed, this.ringCapacity * 2);
+    this.root.remove(this.ringMesh);
+    this.ringMesh.dispose();
+    this.ringMesh.geometry.dispose();
+    (this.ringMesh.material as MeshBasicMaterial).dispose();
+    this.ringMesh = this.buildRingMesh(capacity);
+    this.ringCapacity = capacity;
+  }
+
   /** Draws rings under the selected units and refreshes every unit's matrix. */
   update(alpha: number, timeSeconds: number): void {
     const terrain = this.world.terrain;
 
+    // Return the slots of dead units so new units can reuse them.
+    for (const [id, slot] of this.slots) {
+      if (slot.unit.alive && slot.unit.hp > 0) continue;
+      this.freeSlots.get(slot.model)?.push(slot.index);
+      this.slots.delete(id);
+      const body = this.bodyMeshes.get(slot.model);
+      const accent = this.accentMeshes.get(slot.model);
+      if (body && accent) {
+        this.matrix.makeScale(0.001, 0.001, 0.001);
+        body.setMatrixAt(slot.index, this.matrix);
+        accent.setMatrixAt(slot.index, this.matrix);
+      }
+    }
+
     // Assign instance slots to new units; re-slot a unit whose model changed (goat cheat).
     for (const unit of this.world.units) {
+      if (!unit.alive || unit.hp <= 0) continue;
       const slot = this.slots.get(unit.id);
       if (slot && slot.model !== unit.def.model) {
         this.freeSlots.get(slot.model)?.push(slot.index);
@@ -209,7 +249,23 @@ export class UnitsView {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
 
-    // Selection rings, refreshed from the current selection by setSelected.
+    // Selection rings follow the interpolated positions of the selected units.
+    const ringCount = Math.min(this.selectedUnits.length, this.ringCapacity);
+    this.ringMesh.count = ringCount;
+    let ringIndex = 0;
+    for (const unit of this.selectedUnits) {
+      if (ringIndex >= ringCount) break;
+      if (!unit.alive || unit.hp <= 0) continue;
+      const rx = unit.prevX + (unit.x - unit.prevX) * alpha;
+      const rz = unit.prevZ + (unit.z - unit.prevZ) * alpha;
+      const radius = unit.radius * RING_SCALE;
+      this.position.set(rx, heightAt(terrain, rx, rz) + 0.1, rz);
+      this.rotation.identity();
+      this.scale.setScalar(radius);
+      this.matrix.compose(this.position, this.rotation, this.scale);
+      this.ringMesh.setMatrixAt(ringIndex, this.matrix);
+      ringIndex++;
+    }
     this.ringMesh.instanceMatrix.needsUpdate = true;
 
     // Move markers grow and fade out.
@@ -227,29 +283,20 @@ export class UnitsView {
     }
   }
 
-  /** Draws one ring under each selected unit. */
+  /** Remembers the selected units; update() draws one ring under each of them. */
   setSelected(selected: readonly Unit[]): void {
-    const count = Math.min(selected.length, this.ringMesh.instanceMatrix.count);
-    this.ringMesh.count = count;
-    const terrain = this.world.terrain;
-    let i = 0;
-    for (const unit of selected) {
-      if (i >= count) break;
-      const radius = unit.radius * RING_SCALE;
-      this.position.set(unit.x, heightAt(terrain, unit.x, unit.z) + 0.1, unit.z);
-      this.rotation.identity();
-      this.scale.setScalar(radius);
-      this.matrix.compose(this.position, this.rotation, this.scale);
-      this.ringMesh.setMatrixAt(i, this.matrix);
-      i++;
-    }
-    this.ringMesh.instanceMatrix.needsUpdate = true;
+    this.selectedUnits = selected;
+    this.ensureRingCapacity(selected.length);
   }
 
   dispose(): void {
     for (const mesh of this.bodyMeshes.values()) mesh.dispose();
     for (const mesh of this.accentMeshes.values()) mesh.dispose();
+    this.bodyMaterial.dispose();
+    this.accentMaterial.dispose();
     this.ringMesh.dispose();
+    this.ringMesh.geometry.dispose();
+    (this.ringMesh.material as MeshBasicMaterial).dispose();
     for (const mesh of this.markerPool) {
       mesh.geometry.dispose();
       (mesh.material as MeshBasicMaterial).dispose();
