@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Test / check script output (screenshots, logs)
+check-output/
+coverage/
+.vitest-cache/
+
+# Logs
+*.log
+console.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local env and editor files
+.env
+.env.*
+!.env.example
+*.local
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Vite / TypeScript caches
+.vite/
+*.tsbuildinfo

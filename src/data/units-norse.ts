@@ -1,0 +1,231 @@
+/**
+ * Norse unit definitions, appended to the shared unit table.
+ */
+import type { UnitDef } from "./units";
+
+export const NORSE_UNITS: readonly UnitDef[] = [
+  // Economy
+  {
+    id: "norse-gatherer", name: "Gatherer", role: "worker", unitClass: "worker",
+    speed: 4.4, radius: 0.55, hitPoints: 45, sight: 6,
+    attack: { damage: 3, type: "hack", range: 1.2, rate: 1.2 },
+    armor: { hack: 0, pierce: 0, crush: 0 },
+    cost: { food: 50 }, trainTime: 12, trainsAt: "norse-town-center", model: "gatherer",
+  },
+  {
+    id: "norse-dwarf", name: "Dwarf", role: "worker", unitClass: "worker",
+    speed: 3.6, radius: 0.5, hitPoints: 60, sight: 5,
+    attack: { damage: 5, type: "hack", range: 1.2, rate: 1.3 },
+    armor: { hack: 1, pierce: 2, crush: 0 },
+    cost: { gold: 50 }, trainTime: 14, trainsAt: "norse-town-center", minAge: "classical", model: "dwarf",
+  },
+  {
+    id: "norse-ox-cart", name: "Ox Cart", role: "worker", unitClass: "worker",
+    speed: 3.4, radius: 0.8, hitPoints: 140, sight: 5,
+    cost: { wood: 40 }, trainTime: 14, trainsAt: "norse-town-center", model: "oxCart",
+  },
+  // Infantry
+  {
+    id: "norse-berserk", name: "Berserk", role: "soldier", unitClass: "infantry",
+    speed: 4.2, radius: 0.58, hitPoints: 130, sight: 5,
+    attack: { damage: 16, type: "hack", range: 1.4, rate: 1.5 },
+    armor: { hack: 1, pierce: 3, crush: 0 },
+    counters: { infantry: 1.5, cavalry: 1.5, worker: 1.5 },
+    cost: { food: 60, gold: 20 }, trainTime: 14, trainsAt: "norse-barracks", minAge: "classical", model: "berserk",
+  },
+  {
+    id: "norse-throwing-axeman", name: "Throwing Axeman", role: "soldier", unitClass: "archer",
+    speed: 4.0, radius: 0.52, hitPoints: 60, sight: 8,
+    attack: { damage: 10, type: "hack", range: 6.5, rate: 1.9, ranged: true },
+    armor: { hack: 0, pierce: 2, crush: 0 },
+    counters: { infantry: 2, worker: 1.5 },
+    cost: { food: 40, wood: 25 }, trainTime: 13, trainsAt: "norse-barracks", minAge: "classical", model: "throwingAxeman",
+  },
+  // Cavalry
+  {
+    id: "norse-raiding-cavalry", name: "Raiding Cavalry", role: "soldier", unitClass: "cavalry",
+    speed: 6.0, radius: 0.65, hitPoints: 120, sight: 7,
+    attack: { damage: 13, type: "hack", range: 1.4, rate: 1.5 },
+    armor: { hack: 1, pierce: 4, crush: 0 },
+    counters: { archer: 2, worker: 1.5 },
+    cost: { food: 70, gold: 30 }, trainTime: 17, trainsAt: "norse-stable", minAge: "classical", model: "raidingCavalry",
+  },
+  {
+    id: "norse-jarl", name: "Jarl", role: "soldier", unitClass: "cavalry",
+    speed: 5.6, radius: 0.7, hitPoints: 260, sight: 7,
+    attack: { damage: 22, type: "hack", range: 1.5, rate: 1.7 },
+    armor: { hack: 4, pierce: 7, crush: 2 },
+    counters: { infantry: 2, archer: 1.5, worker: 1.5 },
+    cost: { food: 140, gold: 100 }, trainTime: 24, trainsAt: "norse-stable", minAge: "heroic", model: "jarl",
+  },
+  // Heroes
+  {
+    id: "norse-hersir", name: "Hersir", role: "hero", unitClass: "hero",
+    speed: 4.4, radius: 0.6, hitPoints: 260, sight: 8,
+    attack: { damage: 18, type: "hack", range: 1.4, rate: 1.4 },
+    armor: { hack: 5, pierce: 9, crush: 3 },
+    counters: { myth: 2, worker: 1.5 },
+    cost: { food: 100, gold: 50, favor: 8 }, trainTime: 22, trainsAt: "norse-temple", minAge: "classical", model: "hersir",
+  },
+  {
+    id: "norse-godi", name: "Godi", role: "hero", unitClass: "hero",
+    speed: 4.2, radius: 0.55, hitPoints: 160, sight: 10,
+    attack: { damage: 10, type: "pierce", range: 7, rate: 1.5, ranged: true },
+    armor: { hack: 0, pierce: 5, crush: 0 },
+    counters: { myth: 2, worker: 1.5 },
+    cost: { food: 80, gold: 60, favor: 10 }, trainTime: 20, trainsAt: "norse-temple", minAge: "classical", model: "godi",
+  },
+  {
+    id: "berserk-hero", name: "Hero Berserk", role: "hero", unitClass: "hero",
+    speed: 4.6, radius: 0.6, hitPoints: 320, sight: 8,
+    attack: { damage: 22, type: "hack", range: 1.4, rate: 1.3 },
+    armor: { hack: 6, pierce: 10, crush: 4 },
+    counters: { myth: 2, worker: 2 },
+    model: "hersir",
+  },
+  // Siege
+  {
+    id: "norse-portable-ram", name: "Portable Ram", role: "soldier", unitClass: "siege",
+    speed: 3.0, radius: 0.8, hitPoints: 200, sight: 5,
+    attack: { damage: 45, type: "crush", range: 2.0, rate: 3.0 },
+    armor: { hack: 1, pierce: 3, crush: 5 },
+    counters: { building: 5, worker: 2 },
+    cost: { wood: 130, gold: 40 }, trainTime: 24, trainsAt: "norse-siege-workshop", minAge: "heroic", model: "portableRam",
+  },
+  {
+    id: "norse-ballista", name: "Ballista", role: "soldier", unitClass: "siege",
+    speed: 3.2, radius: 0.75, hitPoints: 130, sight: 12,
+    attack: { damage: 30, type: "pierce", range: 11, rate: 3.0, ranged: true },
+    armor: { hack: 0, pierce: 2, crush: 3 },
+    counters: { infantry: 1.5, archer: 1.5, ship: 2, worker: 2 },
+    cost: { wood: 150, gold: 60 }, trainTime: 26, trainsAt: "norse-siege-workshop", minAge: "heroic", model: "ballista",
+  },
+  // Ships
+  {
+    id: "norse-fishing-ship", name: "Fishing Ship", role: "ship", unitClass: "ship",
+    speed: 4.6, radius: 0.7, hitPoints: 90, sight: 7,
+    cost: { wood: 50 }, trainTime: 12, trainsAt: "norse-dock", model: "fishingShip",
+  },
+  {
+    id: "norse-transport", name: "Transport Ship", role: "ship", unitClass: "ship",
+    speed: 4.2, radius: 0.8, hitPoints: 150, sight: 7, transportCapacity: 6,
+    cost: { wood: 75 }, trainTime: 16, trainsAt: "norse-dock", model: "transport",
+  },
+  {
+    id: "norse-longboat", name: "Longboat", role: "ship", unitClass: "ship",
+    speed: 4.6, radius: 0.75, hitPoints: 210, sight: 9,
+    attack: { damage: 9, type: "pierce", range: 7, rate: 1.7, ranged: true },
+    armor: { hack: 0, pierce: 2, crush: 4 },
+    counters: { ship: 1.5 },
+    cost: { wood: 90, gold: 40 }, trainTime: 20, trainsAt: "norse-dock", minAge: "classical", model: "trireme",
+  },
+  {
+    id: "norse-dreki", name: "Dreki", role: "ship", unitClass: "ship",
+    speed: 5.2, radius: 0.8, hitPoints: 300, sight: 8,
+    attack: { damage: 18, type: "hack", range: 1.6, rate: 1.5 },
+    armor: { hack: 2, pierce: 5, crush: 7 },
+    counters: { ship: 2 },
+    cost: { wood: 130, gold: 60 }, trainTime: 26, trainsAt: "norse-dock", minAge: "classical", model: "pentekonter",
+  },
+  {
+    id: "norse-dragon-ship", name: "Dragon Ship", role: "ship", unitClass: "ship",
+    speed: 3.6, radius: 1.0, hitPoints: 420, sight: 9,
+    attack: { damage: 32, type: "crush", range: 7, rate: 2.6, ranged: true },
+    armor: { hack: 3, pierce: 7, crush: 9 },
+    counters: { building: 4, ship: 1.5 },
+    cost: { wood: 220, gold: 140 }, trainTime: 38, trainsAt: "norse-dock", minAge: "heroic", model: "juggernaut",
+  },
+  // Myth units
+  {
+    id: "valkyrie", name: "Valkyrie", role: "myth", unitClass: "myth",
+    speed: 6.0, radius: 0.65, hitPoints: 240, sight: 9,
+    attack: { damage: 16, type: "hack", range: 1.5, rate: 1.4 },
+    armor: { hack: 3, pierce: 7, crush: 2 },
+    flying: true,
+    cost: { food: 120, gold: 70, favor: 10 }, trainTime: 24, trainsAt: "norse-mythic-building", minAge: "classical", model: "valkyrie",
+  },
+  {
+    id: "einheri", name: "Einheri", role: "myth", unitClass: "myth",
+    speed: 4.4, radius: 0.6, hitPoints: 300, sight: 6,
+    attack: { damage: 20, type: "hack", range: 1.5, rate: 1.6 },
+    armor: { hack: 5, pierce: 9, crush: 3 },
+    cost: { food: 140, gold: 60, favor: 8 }, trainTime: 26, trainsAt: "norse-mythic-building", minAge: "classical", model: "einheri",
+  },
+  {
+    id: "troll", name: "Troll", role: "myth", unitClass: "myth",
+    speed: 3.2, radius: 1.0, hitPoints: 480, sight: 6,
+    attack: { damage: 28, type: "crush", range: 1.7, rate: 2.2 },
+    armor: { hack: 5, pierce: 10, crush: 6 },
+    cost: { food: 150, gold: 80, favor: 12 }, trainTime: 32, trainsAt: "norse-mythic-building", minAge: "classical", model: "troll",
+  },
+  {
+    id: "frost-giant", name: "Frost Giant", role: "myth", unitClass: "myth",
+    speed: 3.2, radius: 1.1, hitPoints: 550, sight: 6,
+    attack: { damage: 32, type: "crush", range: 1.8, rate: 2.4 },
+    armor: { hack: 6, pierce: 11, crush: 7 },
+    cost: { food: 200, gold: 120, favor: 16 }, trainTime: 36, trainsAt: "norse-mythic-building", minAge: "heroic", model: "frostGiant",
+  },
+  {
+    id: "mountain-giant", name: "Mountain Giant", role: "myth", unitClass: "myth",
+    speed: 3.0, radius: 1.1, hitPoints: 600, sight: 6,
+    attack: { damage: 34, type: "crush", range: 1.8, rate: 2.5 },
+    armor: { hack: 6, pierce: 12, crush: 8 },
+    counters: { building: 2 },
+    cost: { food: 220, gold: 130, favor: 18 }, trainTime: 38, trainsAt: "norse-mythic-building", minAge: "heroic", model: "mountainGiant",
+  },
+  {
+    id: "battle-boar", name: "Battle Boar", role: "myth", unitClass: "myth",
+    speed: 5.0, radius: 0.8, hitPoints: 320, sight: 7,
+    attack: { damage: 20, type: "hack", range: 1.5, rate: 1.5 },
+    armor: { hack: 4, pierce: 8, crush: 4 },
+    cost: { food: 140, gold: 90, favor: 12 }, trainTime: 28, trainsAt: "norse-mythic-building", minAge: "heroic", model: "battleBoar",
+  },
+  {
+    id: "fire-giant", name: "Fire Giant", role: "myth", unitClass: "myth",
+    speed: 3.4, radius: 1.1, hitPoints: 580, sight: 7,
+    attack: { damage: 30, type: "crush", range: 1.8, rate: 2.2 },
+    armor: { hack: 5, pierce: 10, crush: 6 },
+    counters: { building: 2.5 },
+    cost: { food: 240, gold: 150, favor: 20 }, trainTime: 40, trainsAt: "norse-mythic-building", minAge: "mythic", model: "fireGiant",
+  },
+  {
+    id: "fenris-wolf", name: "Fenris Wolf", role: "myth", unitClass: "myth",
+    speed: 6.2, radius: 0.7, hitPoints: 280, sight: 8,
+    attack: { damage: 18, type: "hack", range: 1.4, rate: 1.2 },
+    armor: { hack: 3, pierce: 6, crush: 2 },
+    cost: { favor: 15 }, trainTime: 20, trainsAt: "norse-mythic-building", minAge: "mythic", model: "fenrisWolf",
+  },
+  {
+    id: "nidhogg", name: "Nidhogg", role: "myth", unitClass: "myth",
+    speed: 7.0, radius: 1.0, hitPoints: 700, sight: 12,
+    attack: { damage: 26, type: "pierce", range: 8, rate: 1.2, ranged: true },
+    armor: { hack: 5, pierce: 10, crush: 5 },
+    flying: true,
+    cost: { favor: 40 }, trainTime: 50, trainsAt: "norse-mythic-building", minAge: "mythic", model: "nidhogg",
+  },
+  // Naval myth
+  {
+    id: "kraken", name: "Kraken", role: "ship", unitClass: "myth",
+    speed: 3.4, radius: 1.3, hitPoints: 650, sight: 8,
+    attack: { damage: 38, type: "crush", range: 2.2, rate: 2.2 },
+    armor: { hack: 5, pierce: 10, crush: 8 },
+    counters: { ship: 2.5 },
+    cost: { food: 250, gold: 200, favor: 25 }, trainTime: 46, trainsAt: "norse-dock", minAge: "mythic", model: "kraken",
+  },
+  {
+    id: "jormun-elver", name: "Jormun Elver", role: "ship", unitClass: "ship",
+    speed: 4.8, radius: 0.9, hitPoints: 320, sight: 10,
+    attack: { damage: 20, type: "pierce", range: 7.5, rate: 1.6, ranged: true },
+    armor: { hack: 3, pierce: 7, crush: 5 },
+    counters: { ship: 1.5 },
+    cost: { wood: 180, gold: 120, favor: 15 }, trainTime: 34, trainsAt: "norse-dock", minAge: "mythic", model: "jormunElver",
+  },
+  // Power-summoned
+  {
+    id: "living-tree", name: "Living Tree", role: "myth", unitClass: "myth",
+    speed: 3.0, radius: 0.9, hitPoints: 350, sight: 6,
+    attack: { damage: 16, type: "crush", range: 1.6, rate: 1.8 },
+    armor: { hack: 3, pierce: 7, crush: 6 },
+    model: "livingTree",
+  },
+];

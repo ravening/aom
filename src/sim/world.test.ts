@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+import { generateProps, generateTerrain, heightAt, isLand, type Prop, type Terrain } from "./terrain";
+import { flatTerrain, makeProp } from "./testing";
+import { World } from "./world";
+
+const SEED = 4242;
+
+function makeWorld(): { terrain: Terrain; world: World } {
+  const terrain = generateTerrain(SEED, { cells: 64, cellSize: 1.5 });
+  const props = generateProps(terrain, SEED);
+  return { terrain, world: new World(terrain, props) };
+}
+
+/** A flat world with no props, for controlled movement tests. */
+function flatWorld(): World {
+  return new World(flatTerrain(40, 2), []);
+}
+
+/** Runs the world until every unit is idle or the tick budget runs out. Returns the longest detour any unit made in z. */
+function runUntilIdle(world: World, maxTicks = 4000): number {
+  let maxAbsZ = 0;
+  for (let i = 0; i < maxTicks; i++) {
+    world.tick(1 / 20);
+    for (const unit of world.units) maxAbsZ = Math.max(maxAbsZ, Math.abs(unit.z));
+    if (world.units.every((unit) => !unit.moving)) return maxAbsZ;
+  }
+  return maxAbsZ;
+}
+
+describe("World movement", () => {
+  it("moves a unit to its destination", () => {
+    const world = flatWorld();
+    const unit = world.spawn("greek-villager", 0, -10, 0);
+    const ordered = world.moveOrder([unit], 10, 0);
+    expect(ordered).toBe(1);
+    runUntilIdle(world);
+    expect(Math.hypot(unit.x - 10, unit.z - 0)).toBeLessThan(0.6);
+    expect(unit.state).toBe("idle");
+  });
+
+  it("moves a group to a formation around the target", () => {
+    const world = flatWorld();
+    const units = [
+      world.spawn("greek-villager", 0, -10, -3),
+      world.spawn("greek-villager", 0, -10, 0),
+      world.spawn("greek-villager", 0, -10, 3),
+      world.spawn("greek-villager", 0, -12, 0),
+      world.spawn("greek-kataskopos", 0, -14, 0),
+    ];
+    world.moveOrder(units, 10, 5);
+    runUntilIdle(world);
+    for (const unit of units) {
+      expect(unit.state).toBe("idle");
+      // Each unit ends up near the target, not stacked on it.
+      expect(Math.hypot(unit.x - 10, unit.z - 5)).toBeLessThan(4);
+    }
+    // No two units end up on top of each other.
+    for (let i = 0; i < units.length; i++) {
+      for (let j = i + 1; j < units.length; j++) {
+        const a = units[i]!;
+        const b = units[j]!;
+        expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(0.4);
+      }
+    }
+  });
+
+  it("keeps units on land and off cliffs on a real island", () => {
+    const { terrain, world } = makeWorld();
+    const unit = world.spawn("greek-kataskopos", 0, 0, 0);
+    // Send it across the map to the far side.
+    world.moveOrder([unit], -terrain.maxX * 0.4, -terrain.maxZ * 0.4);
+    runUntilIdle(world, 8000);
+    expect(isLand(terrain, unit.x, unit.z, 0.3)).toBe(true);
+    expect(heightAt(terrain, unit.x, unit.z)).toBeGreaterThan(terrain.waterLevel + 0.3);
+  });
+
+  it("walks around obstacles instead of through them", () => {
+    // A solid block of trees right on the straight line between start and target.
+    const props: Prop[] = [];
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        props.push(makeProp("tree", dx * 1.1, dz * 1.1, 1));
+      }
+    }
+    const world = new World(flatTerrain(40, 2), props);
+    const unit = world.spawn("greek-villager", 0, -8, 0);
+    world.moveOrder([unit], 8, 0);
+    const maxAbsZ = runUntilIdle(world);
+    expect(Math.hypot(unit.x - 8, unit.z)).toBeLessThan(1.2);
+    // The straight way is blocked, so the unit detoured around the block.
+    expect(world.grid.hasLineOfSight(-8, 0, 8, 0)).toBe(false);
+    expect(maxAbsZ).toBeGreaterThan(2.5);
+  });
+
+  it("snaps a blocked spawn to walkable ground", () => {
+    const { terrain, world } = makeWorld();
+    const cornerX = terrain.minX + 1;
+    const cornerZ = terrain.minZ + 1;
+    expect(world.grid.isBlockedWorld(cornerX, cornerZ)).toBe(true);
+    const unit = world.spawn("greek-villager", 0, cornerX, cornerZ);
+    expect(world.grid.isBlockedWorld(unit.x, unit.z)).toBe(false);
+  });
+
+  it("does not order dead units", () => {
+    const world = flatWorld();
+    const unit = world.spawn("greek-villager", 0, -5, 0);
+    unit.hp = 0;
+    expect(world.moveOrder([unit], 5, 0)).toBe(0);
+    expect(unit.moving).toBe(false);
+  });
+
+  it("selects units in a box by owner", () => {
+    const world = flatWorld();
+    const a = world.spawn("greek-villager", 0, 0, 0);
+    world.spawn("greek-villager", 0, 5, 5);
+    world.spawn("greek-villager", 1, 1, 1);
+    const selected = world.unitsInBox(0, -2, 2, -2, 2);
+    expect(selected).toEqual([a]);
+  });
+});

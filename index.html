@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pantheon Clash</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%2322344c'/%3E%3Cpath d='M32 8l6 16h16l-13 10 5 17-14-10-14 10 5-17L10 24h16z' fill='%23e0b35a'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene"></canvas>
+
+      <div id="hud" class="hidden">
+        <div id="hud-top-left" class="panel">
+          <div id="fps">-- fps</div>
+          <div id="camera-help">
+            Move: arrow keys or screen edge &nbsp;|&nbsp; Rotate: middle-drag &nbsp;|&nbsp; Zoom: scroll
+          </div>
+          <div id="controls-help">Select: left click or drag &nbsp;|&nbsp; Command: right click &nbsp;|&nbsp; Chat: Enter &nbsp;|&nbsp; Pause: Esc</div>
+        </div>
+        <div id="hud-top-center" class="panel">
+          <span class="res"><i class="dot dot-food"></i><b id="res-food">0</b></span>
+          <span class="res"><i class="dot dot-wood"></i><b id="res-wood">0</b></span>
+          <span class="res"><i class="dot dot-gold"></i><b id="res-gold">0</b></span>
+          <span class="res"><i class="dot dot-favor"></i><b id="res-favor">0</b></span>
+          <span class="res"><i class="dot dot-pop"></i><b id="res-pop">0/0</b></span>
+          <span id="res-age">Archaic Age</span>
+          <span id="power-bar"></span>
+        </div>
+        <div id="hud-top-right" class="panel">
+          <button id="btn-pause" class="pc-button small" type="button">Menu</button>
+          <button id="btn-settings" class="pc-button small" type="button">Settings</button>
+          <button id="btn-music" class="pc-button small" type="button">Music: on</button>
+        </div>
+        <div id="settings-panel" class="panel hidden">
+          <label>Music <input id="vol-music" type="range" min="0" max="100" value="60" /></label>
+          <label>Sound <input id="vol-sound" type="range" min="0" max="100" value="80" /></label>
+          <label>
+            Detail
+            <select id="sel-quality">
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high" selected>High</option>
+            </select>
+          </label>
+          <button id="btn-hotkeys" class="pc-button small" type="button">Hotkeys</button>
+          <button id="btn-help" class="pc-button small" type="button">Help</button>
+        </div>
+        <div id="selection-panel" class="panel hidden"></div>
+        <div id="command-panel" class="panel hidden"></div>
+        <div id="queue-info" class="panel hidden"></div>
+        <div id="minimap-wrap" class="panel">
+          <canvas id="minimap" width="180" height="180"></canvas>
+          <div id="minimap-buttons">
+            <button id="btn-idle-worker" class="pc-button small" type="button" title="Next idle worker (H)">Idle worker</button>
+            <button id="btn-idle-soldier" class="pc-button small" type="button" title="Next idle soldier (.)">Idle soldier</button>
+          </div>
+        </div>
+        <div id="chat-log" class="panel" aria-live="polite"></div>
+        <form id="chat-form" class="hidden">
+          <input id="chat-input" type="text" maxlength="120" autocomplete="off" placeholder="Type a message or cheat code, Enter to send" />
+        </form>
+        <div id="select-box" class="hidden"></div>
+      </div>
+
+      <div id="pause-menu" class="overlay hidden">
+        <div class="god-choice-card">
+          <h2>Paused</h2>
+          <div class="menu-buttons">
+            <button id="btn-resume" class="pc-button large" type="button">Resume</button>
+            <button id="btn-pause-save" class="pc-button" type="button">Save game</button>
+            <button id="btn-pause-load" class="pc-button" type="button">Load game</button>
+            <button id="btn-pause-help" class="pc-button" type="button">Help</button>
+            <button id="btn-pause-hotkeys" class="pc-button" type="button">Hotkeys</button>
+            <button id="btn-pause-quit" class="pc-button" type="button">Quit to title</button>
+          </div>
+          <label class="check-line"><input id="chk-cheats" type="checkbox" /> Allow cheat codes in this game</label>
+          <label class="check-line">
+            Detail
+            <select id="sel-quality-pause">
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high" selected>High</option>
+            </select>
+          </label>
+          <p class="hint">Esc resumes. Cheat codes are typed in the chat box (Enter).</p>
+        </div>
+      </div>
+
+      <div id="score-screen" class="overlay hidden">
+        <div class="god-choice-card wide">
+          <h2>Score and objectives</h2>
+          <table id="score-table"><thead>
+            <tr><th>Player</th><th>Age</th><th>Food</th><th>Wood</th><th>Gold</th><th>Favor</th><th>Units</th><th>Buildings</th><th>Score</th></tr>
+          </thead><tbody id="score-rows"></tbody></table>
+          <h3>Objectives</h3>
+          <ul id="objectives-list"></ul>
+          <button id="btn-close-score" class="pc-button large" type="button">Close (Tab)</button>
+        </div>
+      </div>
+
+      <div id="help-screen" class="overlay hidden">
+        <div class="god-choice-card wide">
+          <h2>Help</h2>
+          <div id="help-content" class="help-columns">
+            <div>
+              <h3>Camera</h3>
+              <p>Arrow keys or screen edge to move; middle-mouse drag (or Alt+drag) to rotate; mouse wheel to zoom; click the minimap to jump.</p>
+              <h3>Selection</h3>
+              <p>Left click selects; drag a box for many; Shift adds to the selection; double-click selects all of that type on screen; Ctrl+1-9 assigns a control group, 1-9 recalls it.</p>
+              <h3>Commands</h3>
+              <p>Right click: move, gather, hunt, build, attack. Right-click your own Town Center, tower or ship to garrison; right-click land with a transport selected to unload. Set a rally point by selecting a production building and right-clicking the ground.</p>
+            </div>
+            <div>
+              <h3>Economy</h3>
+              <p>Workers gather from trees, gold mines, berry bushes and hunted animals, and carry to the nearest drop-off. Farms grow food. Build houses to raise the population cap.</p>
+              <h3>Army and gods</h3>
+              <p>Train soldiers at the barracks. Advance ages at the Town Center and choose a minor god each time; gods bring god powers (top bar) and myth units. Heroes pick up relics.</p>
+              <h3>Keys</h3>
+              <p>H next idle worker, . next idle soldier, Delete removes your selection, Enter chat (cheat codes here), Tab score, Esc pause. All rebindable in the hotkey settings.</p>
+            </div>
+          </div>
+          <button id="btn-close-help" class="pc-button large" type="button">Close</button>
+        </div>
+      </div>
+
+      <div id="hotkeys-screen" class="overlay hidden">
+        <div class="god-choice-card">
+          <h2>Hotkeys</h2>
+          <p class="hint">Click a key, then press the new key. Ctrl+1-9 and 1-9 are the control groups.</p>
+          <div id="hotkey-rows"></div>
+          <button id="btn-close-hotkeys" class="pc-button large" type="button">Close</button>
+        </div>
+      </div>
+
+      <div id="save-load-screen" class="overlay hidden">
+        <div class="god-choice-card">
+          <h2 id="save-load-title">Saved games</h2>
+          <div id="save-list"></div>
+          <div class="menu-buttons row">
+            <input id="save-name" type="text" maxlength="40" placeholder="Name for a new save" />
+            <button id="btn-do-save" class="pc-button" type="button">Save</button>
+          </div>
+          <button id="btn-close-save-load" class="pc-button large" type="button">Close</button>
+        </div>
+      </div>
+
+      <div id="lobby-screen" class="overlay hidden">
+        <div class="god-choice-card wide">
+          <h2>Skirmish setup</h2>
+          <div class="lobby-grid">
+            <div class="lobby-col">
+              <h3>Map</h3>
+              <select id="lobby-map"></select>
+              <label>Size <select id="lobby-size">
+                <option value="small">Small</option>
+                <option value="normal" selected>Normal</option>
+                <option value="large">Large</option>
+                <option value="giant">Giant</option>
+              </select></label>
+              <p id="lobby-map-desc" class="hint"></p>
+              <h3>Game mode</h3>
+              <select id="lobby-mode"></select>
+              <h3>Victory conditions</h3>
+              <div id="lobby-victories"></div>
+              <label>Time limit (minutes) <input id="lobby-timelimit" type="number" min="5" max="180" value="20" /></label>
+            </div>
+            <div class="lobby-col">
+              <h3>Players</h3>
+              <div id="lobby-players"></div>
+              <h3>Options</h3>
+              <label>Game speed <select id="lobby-speed">
+                <option value="0.5">Slow</option>
+                <option value="1" selected>Normal</option>
+                <option value="1.5">Fast</option>
+                <option value="2">Very fast</option>
+              </select></label>
+              <label class="check-line"><input id="lobby-cheats" type="checkbox" /> Allow cheats</label>
+              <label class="check-line"><input id="lobby-reveal" type="checkbox" /> Reveal map</label>
+            </div>
+          </div>
+          <div class="menu-buttons row">
+            <button id="btn-lobby-start" class="pc-button large" type="button">Start game</button>
+            <button id="btn-lobby-back" class="pc-button" type="button">Back</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="campaign-screen" class="overlay hidden">
+        <div class="god-choice-card wide">
+          <h2>Campaign</h2>
+          <p id="campaign-progress" class="hint"></p>
+          <div id="campaign-acts"></div>
+          <button id="btn-campaign-back" class="pc-button large" type="button">Back</button>
+        </div>
+      </div>
+
+      <div id="briefing-screen" class="overlay hidden">
+        <div class="god-choice-card wide">
+          <h2 id="briefing-title"></h2>
+          <p id="briefing-map" class="hint"></p>
+          <h3>Objectives</h3>
+          <ul id="briefing-objectives"></ul>
+          <div class="menu-buttons row">
+            <button id="btn-briefing-start" class="pc-button large" type="button">Start mission</button>
+            <button id="btn-briefing-back" class="pc-button" type="button">Back</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="dialogue-box" class="hidden">
+        <div class="dialogue-card">
+          <b id="dialogue-speaker"></b>
+          <p id="dialogue-text"></p>
+          <button id="btn-dialogue-next" class="pc-button small" type="button">Next &#9656;</button>
+        </div>
+      </div>
+
+      <div id="mission-end-screen" class="overlay hidden">
+        <div class="god-choice-card">
+          <h2 id="mission-end-title"></h2>
+          <p id="mission-end-message" class="hint"></p>
+          <div class="menu-buttons">
+            <button id="btn-mission-next" class="pc-button large" type="button">Next mission</button>
+            <button id="btn-mission-retry" class="pc-button" type="button">Retry mission</button>
+            <button id="btn-mission-quit" class="pc-button" type="button">Mission select</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="end-screen" class="overlay hidden">
+        <div class="god-choice-card">
+          <h2 id="end-title">Victory</h2>
+          <p id="end-message" class="hint"></p>
+          <div class="menu-buttons">
+            <button id="btn-continue" class="pc-button large" type="button">Keep watching</button>
+            <button id="btn-end-quit" class="pc-button" type="button">Quit to title</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="god-choice" class="overlay hidden">
+        <div class="god-choice-card">
+          <h2 id="god-choice-title">Choose a minor god</h2>
+          <p class="hint">The choice is final. Each god brings a god power and myth units.</p>
+          <div id="god-choice-options"></div>
+        </div>
+      </div>
+
+      <div id="editor-screen" class="overlay hidden">
+        <div class="editor-card">
+          <h2>Scenario editor</h2>
+          <div class="editor-grid">
+            <div class="editor-col">
+              <label>Name <input id="ed-name" type="text" maxlength="40" /></label>
+              <label>Map <select id="ed-map"></select></label>
+              <label>Size <select id="ed-size"></select></label>
+              <label>Seed <input id="ed-seed" type="number" min="0" value="0" title="0 = random when played" /></label>
+              <label>Mode <select id="ed-mode"></select></label>
+              <h3>Victory</h3>
+              <div id="ed-victories"></div>
+              <label>Time limit (min) <input id="ed-timelimit" type="number" min="5" max="180" value="20" /></label>
+              <label class="check-line"><input id="ed-cheats" type="checkbox" checked /> Allow cheats</label>
+              <label class="check-line"><input id="ed-reveal" type="checkbox" /> Reveal map</label>
+              <h3>Players</h3>
+              <div id="ed-players"></div>
+              <button id="ed-add-player" class="pc-button small" type="button">Add player</button>
+            </div>
+            <div class="editor-col">
+              <canvas id="ed-canvas" width="440" height="440"></canvas>
+              <label>Place for <select id="ed-owner"></select></label>
+              <div class="editor-palette-tabs">
+                <button id="ed-tab-units" class="pc-button small" type="button">Units</button>
+                <button id="ed-tab-buildings" class="pc-button small" type="button">Buildings</button>
+                <button id="ed-tab-props" class="pc-button small" type="button">Props</button>
+                <button id="ed-tab-erase" class="pc-button small" type="button">Erase</button>
+              </div>
+              <div id="ed-palette"></div>
+              <p class="hint">Click the map to place the selected item for the selected player. Erase removes the nearest placement.</p>
+            </div>
+            <div class="editor-col">
+              <h3>Saved scenarios</h3>
+              <div id="ed-scenarios"></div>
+              <div class="menu-buttons row">
+                <button id="ed-save" class="pc-button" type="button">Save</button>
+                <button id="ed-play" class="pc-button large" type="button">Play</button>
+                <button id="ed-back" class="pc-button" type="button">Back</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="title-screen" class="overlay hidden">
+        <div class="title-card">
+          <h1>Pantheon Clash</h1>
+          <p class="subtitle">A strategy game of gods, heroes and monsters</p>
+          <div class="menu-buttons">
+            <button id="btn-enter" class="pc-button large" type="button">Enter the world</button>
+            <button id="btn-custom" class="pc-button" type="button">Custom game</button>
+            <button id="btn-campaign" class="pc-button" type="button">Campaign</button>
+            <button id="btn-editor" class="pc-button" type="button">Scenario editor</button>
+            <button id="btn-load" class="pc-button" type="button">Load game</button>
+          </div>
+          <p class="hint">Sound starts when you enter. Music and volume in the top-right once inside.</p>
+        </div>
+      </div>
+
+      <div id="loading-screen" class="overlay">
+        <div class="loading-card">
+          <h2>Creating the world</h2>
+          <div class="progress-track"><div id="progress-bar"></div></div>
+          <p id="progress-label">Starting</p>
+        </div>
+      </div>
+
+      <div id="error-screen" class="overlay hidden">
+        <div class="loading-card">
+          <h2>The game could not start</h2>
+          <p id="error-message"></p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

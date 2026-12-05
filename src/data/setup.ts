@@ -1,0 +1,86 @@
+/**
+ * What a match is set up with: the lobby settings. Plain data, so the lobby UI,
+ * the match builder and the save files all share one shape.
+ */
+import type { Difficulty } from "../ai/ai";
+
+export type MapSize = "small" | "normal" | "large" | "giant";
+
+export const MAP_SIZES: readonly MapSize[] = ["small", "normal", "large", "giant"];
+
+/** Cells along each side of the map for each size (at 1.5 world units per cell). */
+export const SIZE_CELLS: Record<MapSize, number> = {
+  small: 72,
+  normal: 96,
+  large: 124,
+  giant: 156,
+};
+
+export type GameMode = "supremacy" | "deathmatch" | "lightning" | "nomad";
+
+export const GAME_MODES: readonly { id: GameMode; name: string; description: string }[] = [
+  { id: "supremacy", name: "Supremacy", description: "Standard game: start in the Archaic Age and destroy the enemy." },
+  { id: "deathmatch", name: "Deathmatch", description: "Start in the Mythic Age with a large army and plenty of resources." },
+  { id: "lightning", name: "Lightning", description: "Training and building are faster and units cost less, for short matches." },
+  { id: "nomad", name: "Nomad", description: "No Town Center at the start: find a settlement spot and build one." },
+];
+
+export type VictoryCondition = "conquest" | "wonder" | "settlement" | "timelimit";
+
+export const VICTORY_OPTIONS: readonly { id: VictoryCondition; name: string; description: string }[] = [
+  { id: "conquest", name: "Conquest", description: "Destroy all enemy buildings and units." },
+  { id: "wonder", name: "Wonder", description: "Build a Wonder and keep it standing until the countdown ends." },
+  { id: "settlement", name: "Settlement", description: "Hold at least 60% of all settlement spots for 60 seconds." },
+  { id: "timelimit", name: "Time limit", description: "When the time runs out, the player with the highest score wins." },
+];
+
+export interface PlayerSetup {
+  /** Slot 0 is the human player. */
+  slot: number;
+  name: string;
+  culture: string;
+  majorGod: string;
+  /** Index into the player-colour table. */
+  color: number;
+  team: number;
+  isComputer: boolean;
+  difficulty: Difficulty;
+  /** Handicap: multiplies this player's gathering and building speed (lobby setting). */
+  handicap: number;
+}
+
+export interface GameSetup {
+  mapId: string;
+  size: MapSize;
+  mode: GameMode;
+  victories: VictoryCondition[];
+  /** Minutes for the time-limit victory. */
+  timeLimitMinutes: number;
+  gameSpeed: number;
+  allowCheats: boolean;
+  revealMap: boolean;
+  /** Fixed seed; a random one is chosen when zero. */
+  seed: number;
+  /** Campaign missions put their own objectives here; the score screen shows them first. */
+  objectives?: string[];
+  players: PlayerSetup[];
+}
+
+/** The default skirmish: Greeks vs the computer on Acropolis, normal size, supremacy. */
+export function defaultSetup(): GameSetup {
+  return {
+    mapId: "acropolis",
+    size: "normal",
+    mode: "supremacy",
+    victories: ["conquest"],
+    timeLimitMinutes: 20,
+    gameSpeed: 1,
+    allowCheats: true,
+    revealMap: false,
+    seed: 0,
+    players: [
+      { slot: 0, name: "You", culture: "greek", majorGod: "zeus", color: 0, team: 0, isComputer: false, difficulty: "hard", handicap: 1 },
+      { slot: 1, name: "Enemy", culture: "greek", majorGod: "zeus", color: 1, team: 1, isComputer: true, difficulty: "hard", handicap: 1 },
+    ],
+  };
+}
