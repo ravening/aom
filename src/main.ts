@@ -88,7 +88,7 @@ async function startSession(match: BuiltMatch, options: { replay?: boolean } = {
   }
   game.start();
 
-  const input = new Input(view.cameraRig, match.world, hud, game, hotkeys);
+  const input = new Input(view.renderer.domElement, view.cameraRig, match.world, hud, game, hotkeys);
   game.inputRef = input;
 
   session = { match, view, unitsView, buildingsView, effectsView, game, input, minimap };

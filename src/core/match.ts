@@ -114,25 +114,39 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
 
   // Starting towns and units.
   const rng = new Rng(seed ^ 0xdee4);
+  /** Spawns a land unit at (x, z), nudged to the nearest walkable cell when blocked by a prop. */
+  const spawnOnLand = (defId: string, owner: number, x: number, z: number) => {
+    if (world.grid.isBlockedWorld(x, z)) {
+      const cell = world.grid.nearestFree(x, z, 40);
+      if (cell) {
+        x = world.grid.minX + (cell.cx + 0.5) * world.grid.cellSize;
+        z = world.grid.minZ + (cell.cz + 0.5) * world.grid.cellSize;
+      }
+    }
+    return world.spawn(defId, owner, x, z);
+  };
+  // Place every Town Center first: a later town's blocked footprint must not
+  // land on top of an earlier player's starting units.
+  setup.players.forEach((ps, i) => {
+    if (nomad) return;
+    const tc = world.placeBuilding(culture(ps.culture).townCenter, i, startSpots[i]!.x, startSpots[i]!.z);
+    tc.state = "complete";
+    tc.progress = 1;
+  });
   setup.players.forEach((ps, i) => {
     const spot = startSpots[i]!;
     const cult = culture(ps.culture);
-    if (!nomad) {
-      const tc = world.placeBuilding(cult.townCenter, i, spot.x, spot.z);
-      tc.state = "complete";
-      tc.progress = 1;
-    }
     for (const start of cult.startUnits) {
       for (let k = 0; k < start.count; k++) {
         const angle = rng.range(0, Math.PI * 2);
         const distance = 2.5 + k * 1.2;
-        world.spawn(start.defId, i, spot.x + Math.cos(angle) * distance, spot.z + Math.sin(angle) * distance);
+        spawnOnLand(start.defId, i, spot.x + Math.cos(angle) * distance, spot.z + Math.sin(angle) * distance);
       }
     }
     // Nomad: extra workers so the town can be founded quickly.
     if (nomad) {
       for (let k = 0; k < 2; k++) {
-        world.spawn(cult.workers[0]!, i, spot.x + 2 + k * 1.5, spot.z + 3);
+        spawnOnLand(cult.workers[0]!, i, spot.x + 2 + k * 1.5, spot.z + 3);
       }
     }
     // Deathmatch: a ready army around the town, from this culture's military buildings.
@@ -150,14 +164,14 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
         });
       for (let k = 0; k < 8 && militaryIds.length > 0; k++) {
         const defId = militaryIds[k % militaryIds.length]!;
-        world.spawn(defId, i, spot.x + Math.cos(k) * 5, spot.z + Math.sin(k) * 5);
+        spawnOnLand(defId, i, spot.x + Math.cos(k) * 5, spot.z + Math.sin(k) * 5);
       }
     }
     // Huntable animals near each town (neutral, owned by nobody's enemy list).
     for (let k = 0; k < 5; k++) {
       const angle = rng.range(0, Math.PI * 2);
       const distance = rng.range(8, 20);
-      world.spawn("deer", world.players.length - 1, spot.x + Math.cos(angle) * distance, spot.z + Math.sin(angle) * distance);
+      spawnOnLand("deer", world.players.length - 1, spot.x + Math.cos(angle) * distance, spot.z + Math.sin(angle) * distance);
     }
   });
 

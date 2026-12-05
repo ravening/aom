@@ -1539,7 +1539,15 @@ export class World {
   }
 
   private sendToBuilding(unit: Unit, building: Building): void {
-    const path = this.findPathFor(unit, unit.x, unit.z, building.x + building.def.radius * 0.6, building.z + building.def.radius * 0.6);
+    // Aim for a spot just outside the building's blocked footprint, on the unit's
+    // side: aiming at the centre itself would leave the path snapped far away.
+    const reach = building.def.radius * 0.85 + 0.7;
+    const dx = unit.x - building.x;
+    const dz = unit.z - building.z;
+    const d = Math.hypot(dx, dz);
+    const tx = d > 0.001 ? building.x + (dx / d) * reach : building.x + reach;
+    const tz = d > 0.001 ? building.z + (dz / d) * reach : building.z;
+    const path = this.findPathFor(unit, unit.x, unit.z, tx, tz);
     if (path && path.length >= 2) {
       unit.path = path;
       unit.pathIndex = 1;

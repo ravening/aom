@@ -76,7 +76,7 @@ const PROP_AMOUNT: Record<PropKind, { resource: "food" | "wood" | "gold" | null;
 /** The sea floor sits well below the surface, so shores have a visible slope. */
 export const SEA_FLOOR = -3.2;
 export const BEACH_TOP = 1.1;
-export const HILL_HEIGHT = 7.5;
+export const HILL_HEIGHT = 5.0;
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
@@ -259,14 +259,14 @@ export function generateTerrain(seed: number, options: TerrainOptions = {}): Ter
       const land = landMask(shape, u, v, seed, half);
 
       // Gentle rolling ground.
-      const rolling = (fbm(u * 6, v * 6, seed + 23, 4) - 0.5) * 1.6;
+      const rolling = (fbm(u * 6, v * 6, seed + 23, 4) - 0.5) * 1.1;
       let height = SEA_FLOOR + land * (BEACH_TOP - SEA_FLOOR) + rolling * land;
 
       // Hills and cliffs only in some parts of the land.
-      const hillRegion = smoothstep(0.46, 0.62, fbm(u * 2.4, v * 2.4, seed + 37, 2));
+      const hillRegion = smoothstep(0.55, 0.75, fbm(u * 2.4, v * 2.4, seed + 37, 2));
       if (hillRegion > 0) {
         const ridge = ridgedNoise(u * 5.5, v * 5.5, seed + 53, 4);
-        const plateau = smoothstep(0.42, 0.62, ridge);
+        const plateau = smoothstep(0.55, 0.75, ridge);
         height += plateau * HILL_HEIGHT * hillRegion * land;
       }
 
@@ -384,7 +384,8 @@ export function generateProps(terrain: Terrain, seed: number, options: PropOptio
     } else if (roll < 0.012 + forest * 0.25) {
       kind = "berries";
       scale = rng.range(0.85, 1.1);
-    } else if (roll < 0.03 + forest * 0.3 && height > 3) {
+    } else if (height > 2.5 && rng.next() < 0.3) {
+      // Gold mines sit on high ground; a separate roll so forests don't swallow them.
       kind = "gold";
       scale = rng.range(0.9, 1.2);
     } else if (roll < 0.075 + forest * 0.3) {

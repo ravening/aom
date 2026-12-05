@@ -16,7 +16,7 @@ import type { EffectsView } from "../render/EffectsView";
 import { ComputerPlayer } from "../ai/ai";
 import type { AudioEngine } from "../audio/AudioEngine";
 import { FixedStepClock, FrameStats } from "./time";
-import type { ClickHit, InputHandlers } from "./input";
+import type { BoxPick, ClickHit, InputHandlers } from "./input";
 import { HotkeyMap } from "./hotkeys";
 import type { BuiltMatch } from "./match";
 import type { CommandButton, Hud } from "../ui/hud";
@@ -205,15 +205,16 @@ export class Game implements InputHandlers {
     if (this.selection.length > 0) this.audio.playAck("select");
   }
 
-  onBoxSelect(box: { minX: number; maxX: number; minZ: number; maxZ: number }, additive: boolean): void {
+  onBoxSelect(picked: BoxPick, additive: boolean): void {
     if (!additive) this.selection.length = 0;
-    for (const u of this.sim.unitsInBox(0, box.minX, box.maxX, box.minZ, box.maxZ)) this.selection.push(u);
-    for (const b of this.sim.buildingsInBox(0, box.minX, box.maxX, box.minZ, box.maxZ)) this.selection.push(b);
+    for (const u of picked.units) this.selection.push(u);
+    for (const b of picked.buildings) this.selection.push(b);
     this.refreshSelection();
     if (this.selection.length > 0) this.audio.playAck("select");
   }
 
   onDoubleClick(hit: ClickHit): void {
+    if (this.placement) return; // no double-click selection while placing a building
     if (!hit.unit) return;
     // Select every unit of the same type on screen (double-click a unit).
     const camera = this.view.cameraRig.camera;
