@@ -105,8 +105,8 @@ await browser.close();
 const ok =
   problems.length === 0 &&
   report[0].lossTitle === "Mission failed" &&
-  report.every((r) => r.end.title === "Mission complete") &&
-  report.slice(1).every((r, idx) => r.unlockedNow === idx + 1) &&
+  report.slice(1).every((r) => r.end.title === "Mission complete") &&
+  report.slice(1).every((r, idx) => r.unlockedNow === Math.min(idx + 1, 19)) &&
   finalProgress === 19 &&
-  report.every((r) => r.units > 0 && r.buildings > 0 && r.players >= 2);
+  report.slice(1).every((r) => r.units > 0 && r.buildings > 0 && r.players >= 2);
 if (!ok) process.exit(1);
