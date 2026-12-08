@@ -96,7 +96,10 @@ const FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     vec2 uv = (vWorldPosition.xz - uMin) / uSize;
-    float ground = texture2D(uHeightMap, uv).r * uHeightRange + uHeightOffset;
+    float ground = texture2D(uHeightMap, clamp(uv, 0.0, 1.0)).r * uHeightRange + uHeightOffset;
+    // Outside the island's height map there is only open sea.
+    float outside = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
+    ground = mix(ground, uWaterLevel - 30.0, clamp(outside * 8.0, 0.0, 1.0));
     float depth = uWaterLevel - ground;
 
     vec3 viewDirection = normalize(cameraPosition - vWorldPosition);
@@ -105,7 +108,17 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec2 ripplePosition = vWorldPosition.xz * 2.3;
     float rippleX = sin(ripplePosition.x * 1.3 + uTime * 1.9) * cos(ripplePosition.y * 1.1 - uTime * 1.4);
     float rippleZ = cos(ripplePosition.x * 0.9 - uTime * 1.2) * sin(ripplePosition.y * 1.5 + uTime * 1.7);
-    vec3 normal = normalize(vNormal + vec3(rippleX, 0.0, rippleZ) * 0.16);
+    // A finer second octave breaks up the regular pattern of the first.
+    vec2 finePosition = vWorldPosition.xz * 5.7;
+    float fineX = sin(finePosition.x * 0.8 - uTime * 2.6) * cos(finePosition.y * 1.4 + uTime * 2.1);
+    float fineZ = cos(finePosition.x * 1.6 + uTime * 2.3) * sin(finePosition.y * 0.7 - uTime * 2.8);
+    // Fade the ripples (and the per-vertex wave slopes) out far away, where
+    // they would only shimmer as aliasing dots.
+    float fromCamera = length(cameraPosition - vWorldPosition);
+    float rippleFade = 1.0 - smoothstep(70.0, 190.0, fromCamera);
+    float waveFade = smoothstep(40.0, 120.0, fromCamera);
+    vec3 baseNormal = normalize(mix(vNormal, vec3(0.0, 1.0, 0.0), waveFade));
+    vec3 normal = normalize(baseNormal + vec3(rippleX + fineX * 0.55, 0.0, rippleZ + fineZ * 0.55) * 0.16 * rippleFade);
     float facing = max(dot(normal, viewDirection), 0.0);
     float skyMix = pow(1.0 - facing, 3.0) * 0.65;
 
@@ -113,10 +126,12 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec3 color = mix(uDeepColor, uShallowColor, shallowness);
     color = mix(color, uSkyColor, skyMix);
 
-    // Sunlight glinting off small ripples: short sparkles rather than long streaks.
+    // Sunlight glinting off the ripples: a wide sheen with short sparkles on top.
     vec3 reflected = reflect(-uSunDirection, normal);
-    float glint = pow(max(dot(reflected, viewDirection), 0.0), 380.0);
-    color += vec3(1.0, 0.96, 0.85) * glint * 0.6;
+    float sunFacing = max(dot(reflected, viewDirection), 0.0);
+    float sheen = pow(sunFacing, 18.0);
+    float glint = pow(sunFacing, 380.0);
+    color += vec3(1.0, 0.96, 0.85) * (sheen * 0.07 + glint * 0.6);
 
     // Foam: a band that breathes in and out along the shore.
     float band = 0.24 + 0.07 * sin(uTime * 1.5 + vWorldPosition.x * 1.1 + vWorldPosition.z * 0.8);
@@ -201,7 +216,9 @@ export class Water {
     shape.lineTo(-outer, outer);
     shape.closePath();
     const hole = new Path();
-    const inner = innerExtent * 0.5;
+    // Slightly smaller than the detailed sheet so the two overlap and no
+    // hairline gap between their triangles can show.
+    const inner = innerExtent * 0.5 - 2;
     hole.moveTo(-inner, -inner);
     hole.lineTo(-inner, inner);
     hole.lineTo(inner, inner);

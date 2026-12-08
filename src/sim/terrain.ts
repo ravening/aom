@@ -405,6 +405,31 @@ export function generateProps(terrain: Terrain, seed: number, options: PropOptio
     props.push({ kind, x, z, rotation: rng.range(0, Math.PI * 2), scale, resource: base.resource, amount: base.amount });
   }
 
+  // Gold mines get their own pass: the mixed roll above almost always picks a
+  // tree in a forest, which left only a handful of mines for a whole map. Gold
+  // is a core resource, so every map gets a spread-out supply.
+  const goldTarget = Math.max(6, Math.round((terrain.cells / 6) * density));
+  let goldCount = props.filter((p) => p.kind === "gold").length;
+  const goldSpots = props.filter((p) => p.kind === "gold");
+  for (let attempt = 0; attempt < goldTarget * 500 && goldCount < goldTarget; attempt++) {
+    const x = rng.range(terrain.minX, terrain.maxX);
+    const z = rng.range(terrain.minZ, terrain.maxZ);
+    const height = heightAt(terrain, x, z);
+    if (height < terrain.waterLevel + 0.75 || height < 2.5) continue;
+    if (slopeAt(terrain, x, z) > 1.5) continue;
+    const gx = Math.round((x - terrain.minX) / terrain.cellSize);
+    const gz = Math.round((z - terrain.minZ) / terrain.cellSize);
+    const cell = gz * row + gx;
+    if (occupied[cell]) continue;
+    if (goldSpots.some((p) => Math.hypot(p.x - x, p.z - z) < 12)) continue;
+    occupied[cell] = 1;
+    const base = PROP_AMOUNT.gold;
+    const prop: Prop = { kind: "gold", x, z, rotation: rng.range(0, Math.PI * 2), scale: rng.range(0.9, 1.25), resource: base.resource, amount: base.amount };
+    props.push(prop);
+    goldSpots.push(prop);
+    goldCount++;
+  }
+
   // Schools of fish on open water, for the fishing ships.
   const fishCount = options.fish ?? 0;
   for (let i = 0; i < fishCount; i++) {

@@ -10,10 +10,10 @@ export const MAP_SIZES: readonly MapSize[] = ["small", "normal", "large", "giant
 
 /** Cells along each side of the map for each size (at 1.5 world units per cell). */
 export const SIZE_CELLS: Record<MapSize, number> = {
-  small: 72,
-  normal: 96,
-  large: 124,
-  giant: 156,
+  small: 90,
+  normal: 120,
+  large: 155,
+  giant: 195,
 };
 
 export type GameMode = "supremacy" | "deathmatch" | "lightning" | "nomad";

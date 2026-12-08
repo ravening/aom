@@ -7,7 +7,10 @@ import {
   DirectionalLight,
   Fog,
   HemisphereLight,
+  Mesh,
+  MeshBasicMaterial,
   PerspectiveCamera,
+  PlaneGeometry,
   Scene,
   SRGBColorSpace,
   Vector3,
@@ -17,9 +20,10 @@ import {
 } from "three";
 import type { Prop, Terrain } from "../sim/terrain";
 import { CameraRig } from "./CameraRig";
+import { GroundCover } from "./GroundCover";
 import { Props } from "./Props";
 import { Sky } from "./Sky";
-import { TerrainMesh } from "./TerrainMesh";
+import { groundTheme, TerrainMesh } from "./TerrainMesh";
 import { Water } from "./Water";
 
 /** Detail levels the player can choose from. Lower levels drop effects first, never gameplay. */
@@ -39,10 +43,15 @@ export class WorldView {
   readonly water: Water;
   readonly terrainMesh: TerrainMesh;
   readonly props: Props;
+  readonly groundCover: GroundCover;
 
   private readonly sun: DirectionalLight;
   private readonly sunDirection = new Vector3(0.52, 0.72, 0.46).normalize();
   private quality: QualityLevel = "high";
+  /** The deep sea floor under the water, stretching past the island so no edge shows through. */
+  private readonly oceanFloor: Mesh;
+  private readonly oceanFloorGeometry: PlaneGeometry;
+  private readonly oceanFloorMaterial: MeshBasicMaterial;
 
   constructor(canvas: HTMLCanvasElement, terrain: Terrain, props: readonly Prop[], seed: number) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -82,11 +91,26 @@ export class WorldView {
     this.terrainMesh = new TerrainMesh(terrain, seed);
     this.scene.add(this.terrainMesh.mesh);
 
+    // The terrain ends at the map edge; the sea keeps going. A dark floor far
+    // below keeps the water reading as deep sea out there instead of sky.
+    // Match the sea bed so the edge of the island's terrain is not visible through the water.
+    const seaBed = new Color(groundTheme(terrain.theme).seaBed);
+    this.oceanFloorGeometry = new PlaneGeometry(6000, 6000);
+    this.oceanFloorMaterial = new MeshBasicMaterial({ color: seaBed, fog: true });
+    this.oceanFloor = new Mesh(this.oceanFloorGeometry, this.oceanFloorMaterial);
+    this.oceanFloor.rotation.x = -Math.PI / 2;
+    this.oceanFloor.position.y = terrain.minHeight - 3;
+    this.oceanFloor.name = "ocean-floor";
+    this.scene.add(this.oceanFloor);
+
     this.water = new Water(terrain, this.sunDirection, new Color("#9fd2e6"));
     this.water.addTo(this.scene);
 
     this.props = new Props(terrain, props);
     this.props.addTo(this.scene);
+
+    this.groundCover = new GroundCover(terrain, seed);
+    this.groundCover.addTo(this.scene);
 
     const camera = new PerspectiveCamera(45, 1, 1, 2500);
     this.cameraRig = new CameraRig(camera, terrain, canvas);
@@ -125,6 +149,7 @@ export class WorldView {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, settings.pixelRatio));
     this.renderer.shadowMap.enabled = settings.shadows;
     this.renderer.shadowMap.type = PCFShadowMap;
+    this.groundCover.setEnabled(level !== "low");
     this.sun.castShadow = settings.shadows;
     if (this.sun.shadow.mapSize.x !== settings.shadowMapSize) {
       this.sun.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
@@ -164,6 +189,9 @@ export class WorldView {
   dispose(): void {
     this.cameraRig.detach();
     this.props.dispose();
+    this.groundCover.dispose();
+    this.oceanFloorGeometry.dispose();
+    this.oceanFloorMaterial.dispose();
     this.water.dispose();
     this.sky.dispose();
     this.terrainMesh.dispose();

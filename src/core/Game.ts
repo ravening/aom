@@ -724,12 +724,18 @@ export class Game implements InputHandlers {
       if (!building.complete || !building.def.trains) continue;
       for (const unitId of building.def.trains) {
         const def = unitDef(unitId);
+        const ageLocked = def.minAge !== undefined && AGES.indexOf(player.age) < AGES.indexOf(def.minAge);
         buttons.push({
           id: `train-${unitId}`,
           label: unitDefName(unitId),
-          sub: formatCost(def.cost ?? { food: 50 }),
-          enabled: this.sim.popUsed(0) < this.sim.popCap(0),
+          sub: ageLocked ? `Needs the ${def.minAge} age` : formatCost(def.cost ?? { food: 50 }),
+          enabled: !ageLocked && this.sim.popUsed(0) < this.sim.popCap(0) && player.canAfford(def.cost ?? { food: 50 }),
           onClick: () => {
+            if (ageLocked) {
+              this.hud.addChatMessage(`A ${def.name} needs the ${def.minAge} age.`, "system");
+              this.audio.playAck("error");
+              return;
+            }
             if (this.sim.train(building, unitId)) this.audio.playAck("select");
             else this.audio.playAck("error");
             this.refreshSelection();

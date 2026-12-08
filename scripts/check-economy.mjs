@@ -35,9 +35,9 @@ const gatherWood = await page.evaluate(() => {
   const dbg = window.__pantheonClash;
   const v = dbg.sim.units.find((u) => u.owner === 0 && u.def.id === "greek-villager");
   dbg.game.onLeftClick({ screenX: 0, screenY: 0, additive: false, unit: v, otherUnit: null, building: null, ground: { x: v.x, z: v.z } });
-  // Gather from the nearest tree with resources.
+  // Gather from the nearest tree with resources that the villager can reach.
   const tree = dbg.sim.props
-    .filter((p) => p.kind === "tree" && p.amount > 0)
+    .filter((p) => p.kind === "tree" && p.amount > 0 && dbg.sim.grid.findPath(v.x, v.z, p.x, p.z))
     .sort((a, b) => Math.hypot(a.x - v.x, a.z - v.z) - Math.hypot(b.x - v.x, b.z - v.z))[0];
   dbg.game.onRightClick({ screenX: 0, screenY: 0, additive: false, unit: null, otherUnit: null, building: null, ground: { x: tree.x, z: tree.z } });
   for (let i = 0; i < 20 * 90; i++) dbg.sim.tick(1 / 20);
@@ -51,17 +51,27 @@ const house = await page.evaluate(() => {
   const v = dbg.sim.units.find((u) => u.owner === 0 && u.def.id === "greek-villager");
   dbg.game.onLeftClick({ screenX: 0, screenY: 0, additive: false, unit: v, otherUnit: null, building: null, ground: { x: v.x, z: v.z } });
   dbg.game.startPlacement("greek-house");
-  const free = dbg.sim.grid.nearestFree(v.x + 8, v.z + 6, 12);
-  const spot = dbg.sim.grid.cellCentre(free.cx, free.cz);
+  // Find a buildable spot the villager can actually walk to.
+  let spot = null;
+  for (let ring = 6; ring <= 20 && !spot; ring += 2) {
+    for (let a = 0; a < 16 && !spot; a++) {
+      const x = v.x + Math.cos((a / 16) * Math.PI * 2) * ring;
+      const z = v.z + Math.sin((a / 16) * Math.PI * 2) * ring;
+      if (!dbg.sim.canPlace("greek-house", x, z).ok) continue;
+      if (!dbg.sim.grid.findPath(v.x, v.z, x, z)) continue;
+      spot = { x, z };
+    }
+  }
+  if (!spot) return { placed: false, state: "no reachable spot", progress: null, placing: null };
   dbg.game.onLeftClick({ screenX: 0, screenY: 0, additive: false, unit: null, otherUnit: null, building: null, ground: spot });
-  let h = dbg.sim.buildings.find((b) => b.def.id === "greek-house");
+  let h = dbg.sim.buildings.find((b) => b.def.id === "greek-house" && b.owner === 0);
   if (!h || dbg.game.placing) {
     // The handler placement is the reliable path: place directly if allowed.
     if (!h && dbg.sim.canPlace("greek-house", spot.x, spot.z).ok) h = dbg.sim.placeBuilding("greek-house", 0, spot.x, spot.z);
     dbg.game.onCancel();
   }
   for (let i = 0; i < 20 * 30; i++) dbg.sim.tick(1 / 20);
-  h = dbg.sim.buildings.find((b) => b.def.id === "greek-house");
+  h = dbg.sim.buildings.find((b) => b.def.id === "greek-house" && b.owner === 0);
   if (h && h.state !== "complete") dbg.sim.buildOrder([v], h);
   for (let i = 0; i < 20 * 90; i++) dbg.sim.tick(1 / 20);
   return { placed: !!h, state: h?.state ?? null, progress: h?.progress ?? null, placing: dbg.game.placing ? "still-placing" : null };

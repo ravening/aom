@@ -21,6 +21,14 @@ describe("culture data integrity", () => {
     }
   });
 
+  it("every building's train list names real units", () => {
+    for (const def of allBuildingDefs()) {
+      for (const unitId of def.trains ?? []) {
+        expect(() => unitDef(unitId), `${def.id} trains ${unitId}`).not.toThrow();
+      }
+    }
+  });
+
   it("every unit and building def has a model", () => {
     const unitModels = buildUnitModels();
     const buildingModels = buildBuildingModels();

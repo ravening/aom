@@ -9,7 +9,7 @@ import { allBuildingDefs } from "../data/buildings";
 import { culture } from "../data/cultures";
 import { majorGod } from "../data/gods";
 import { defaultSetup, type GameSetup } from "../data/setup";
-import { generateProps, type Prop, type Terrain } from "../sim/terrain";
+import type { Prop, Terrain } from "../sim/terrain";
 import { deserializeWorld, serializeWorld, type SaveData } from "../sim/save";
 import type { ActionEntry } from "../sim/replay";
 import { VictoryTracker, type VictorySaveState } from "../sim/victory";
@@ -65,6 +65,7 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
   const world = new World(gen.terrain, gen.props, {
     extraSettlements: gen.extraSettlements,
     settlementCount: nomad ? 8 + setup.players.length * 2 : undefined,
+    playerCount: setup.players.length,
   });
 
   for (const ps of setup.players) {
@@ -88,7 +89,7 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
   }
 
   // Assign starting settlement spots: spread players around the map centre.
-  const free = world.freeSettlements();
+  const free = world.playableSettlements();
   const startSpots: { x: number; z: number }[] = [];
   const used = new Set<number>();
   for (const ps of setup.players) {
@@ -107,32 +108,43 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
         bestIndex = i;
       }
     }
-    const spot = bestIndex >= 0 ? free[bestIndex]! : free[0]!;
-    used.add(bestIndex >= 0 ? bestIndex : 0);
-    startSpots.push({ x: spot.x, z: spot.z });
+    if (bestIndex >= 0) {
+      used.add(bestIndex);
+      startSpots.push({ x: free[bestIndex]!.x, z: free[bestIndex]!.z });
+    } else {
+      // No settlement left (a tiny or water-heavy map): start on any walkable ground.
+      const cell = world.grid.nearestFree(0, 0, Math.max(world.grid.cols, world.grid.rows));
+      const centre = cell ? world.grid.cellCentre(cell.cx, cell.cz) : { x: 0, z: 0 };
+      startSpots.push({ x: centre.x, z: centre.z });
+    }
   }
 
-  // Starting towns and units.
+  // Starting towns: place every Town Center first, so a later town can never
+  // cover units that an earlier one already spawned.
+  const townPositions = setup.players.map((ps, i) => {
+    const spot = startSpots[i]!;
+    if (nomad) return { x: spot.x, z: spot.z };
+    const tc = world.settleTown(i, culture(ps.culture).townCenter, spot.x, spot.z);
+    return { x: tc.x, z: tc.z };
+  });
+
+  // Starting units and animals.
   const rng = new Rng(seed ^ 0xdee4);
   setup.players.forEach((ps, i) => {
-    const spot = startSpots[i]!;
     const cult = culture(ps.culture);
-    if (!nomad) {
-      const tc = world.placeBuilding(cult.townCenter, i, spot.x, spot.z);
-      tc.state = "complete";
-      tc.progress = 1;
-    }
+    const townX = townPositions[i]!.x;
+    const townZ = townPositions[i]!.z;
     for (const start of cult.startUnits) {
       for (let k = 0; k < start.count; k++) {
         const angle = rng.range(0, Math.PI * 2);
         const distance = 2.5 + k * 1.2;
-        world.spawn(start.defId, i, spot.x + Math.cos(angle) * distance, spot.z + Math.sin(angle) * distance);
+        world.spawn(start.defId, i, townX + Math.cos(angle) * distance, townZ + Math.sin(angle) * distance);
       }
     }
     // Nomad: extra workers so the town can be founded quickly.
     if (nomad) {
       for (let k = 0; k < 2; k++) {
-        world.spawn(cult.workers[0]!, i, spot.x + 2 + k * 1.5, spot.z + 3);
+        world.spawn(cult.workers[0]!, i, townX + 2 + k * 1.5, townZ + 3);
       }
     }
     // Deathmatch: a ready army around the town, from this culture's military buildings.
@@ -150,14 +162,14 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
         });
       for (let k = 0; k < 8 && militaryIds.length > 0; k++) {
         const defId = militaryIds[k % militaryIds.length]!;
-        world.spawn(defId, i, spot.x + Math.cos(k) * 5, spot.z + Math.sin(k) * 5);
+        world.spawn(defId, i, townX + Math.cos(k) * 5, townZ + Math.sin(k) * 5);
       }
     }
     // Huntable animals near each town (neutral, owned by nobody's enemy list).
     for (let k = 0; k < 5; k++) {
       const angle = rng.range(0, Math.PI * 2);
       const distance = rng.range(8, 20);
-      world.spawn("deer", world.players.length - 1, spot.x + Math.cos(angle) * distance, spot.z + Math.sin(angle) * distance);
+      world.spawn("deer", world.players.length - 1, townX + Math.cos(angle) * distance, townZ + Math.sin(angle) * distance);
     }
   });
 
@@ -188,9 +200,10 @@ export function serializeMatch(match: BuiltMatch): MatchSaveData {
 export function deserializeMatch(data: MatchSaveData): BuiltMatch {
   if (data.version !== 2) throw new Error("This save file is from another version of the game.");
   const map = mapDef(data.setup.mapId);
+  // The same map generator as buildMatch, so prop indices match the saved world.
   const gen = map.generate(data.setup.size, data.setup.players.length, data.seed);
   const terrain = gen.terrain;
-  const props = generateProps(terrain, data.seed, { fish: gen.fish, density: 1 });
+  const props = gen.props;
   const world = deserializeWorld(terrain, props, data.world);
   // Keep recording (and keep the earlier history) so a re-save has the full log.
   world.actionLog = data.actions ? [...data.actions] : [];

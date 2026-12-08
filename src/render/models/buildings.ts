@@ -50,9 +50,19 @@ function buildHouse(P: Palette = PALETTES.greek): UnitModel {
   body.add(new BoxGeometry(1.9, 1.3, 1.7), P.stone, { y: 0.65, jitter: 0.05 });
   body.add(new ConeGeometry(1.55, 1.0, 4), P.roof, { y: 1.8, ry: Math.PI / 4, jitter: 0.06, smooth: false });
   body.add(new BoxGeometry(0.42, 0.8, 0.08), P.woodDark, { x: 0, y: 0.4, z: 0.86 });
+  body.add(new BoxGeometry(0.5, 0.12, 0.16), P.stoneDark, { y: 0.06, z: 0.9, smooth: false });
   body.add(new BoxGeometry(0.4, 0.4, 0.06), P.trim, { x: -0.6, y: 0.9, z: 0.86 });
   body.add(new BoxGeometry(0.4, 0.4, 0.06), P.trim, { x: 0.6, y: 0.9, z: 0.86 });
-  body.add(new CylinderGeometry(0.12, 0.16, 0.5, 6), P.stoneDark, { x: 1.1, y: 0.25, z: 0.6 });
+  body.add(new BoxGeometry(0.46, 0.06, 0.07), P.wood, { x: -0.6, y: 1.13, z: 0.87 });
+  body.add(new BoxGeometry(0.46, 0.06, 0.07), P.wood, { x: 0.6, y: 1.13, z: 0.87 });
+  // Porch posts with a small awning over the door.
+  body.add(new CylinderGeometry(0.06, 0.07, 0.85, 6), P.wood, { x: -0.42, y: 0.42, z: 1.05 });
+  body.add(new CylinderGeometry(0.06, 0.07, 0.85, 6), P.wood, { x: 0.42, y: 0.42, z: 1.05 });
+  body.add(new BoxGeometry(1.15, 0.1, 0.55), P.roof, { y: 0.92, z: 1.02, rx: -0.18, smooth: false });
+  // Chimney, barrel and crate.
+  body.add(new BoxGeometry(0.26, 0.75, 0.26), P.stoneDark, { x: 0.58, y: 2.0, z: -0.38, smooth: false });
+  body.add(new CylinderGeometry(0.16, 0.18, 0.36, 8), P.wood, { x: -1.16, y: 0.18, z: 0.55 });
+  body.add(new BoxGeometry(0.3, 0.3, 0.3), P.woodDark, { x: 1.18, y: 0.15, z: -0.5, ry: 0.3, smooth: false });
 
   const accent = new ModelBuilder(202);
   // Banner pole and cloth take the player's colour.
@@ -117,27 +127,48 @@ function buildFarm(P: Palette = PALETTES.greek): UnitModel {
 function buildTownCenter(P: Palette = PALETTES.greek): UnitModel {
 
   const body = new ModelBuilder(209);
-  // Platform, four columns, architrave and a big roof.
-  body.add(new BoxGeometry(6.2, 0.6, 6.2), P.stoneDark, { y: 0.3, jitter: 0.04 });
-  body.add(new BoxGeometry(5.2, 0.35, 5.2), P.stone, { y: 0.78, jitter: 0.04 });
-  for (const [x, z] of [
-    [-2.1, -2.1],
-    [2.1, -2.1],
-    [-2.1, 2.1],
-    [2.1, 2.1],
-  ] as const) {
-    body.add(new CylinderGeometry(0.28, 0.34, 2.6, 8), P.stone, { x, y: 2.25, z, jitter: 0.04 });
+  // Stepped platform.
+  body.add(new BoxGeometry(7.2, 0.22, 7.2), P.stoneDark, { y: 0.11, jitter: 0.04, smooth: false });
+  body.add(new BoxGeometry(6.7, 0.22, 6.7), P.stoneDark, { y: 0.32, jitter: 0.04, smooth: false });
+  body.add(new BoxGeometry(6.2, 0.3, 6.2), P.stone, { y: 0.57, jitter: 0.04, smooth: false });
+  // Two rows of columns with capitals.
+  for (const z of [-2.3, 2.3]) {
+    for (const x of [-2.3, 0, 2.3]) {
+      body.add(new CylinderGeometry(0.26, 0.32, 2.5, 10), P.stone, { x, y: 1.98, z, jitter: 0.04 });
+      body.add(new BoxGeometry(0.66, 0.14, 0.66), P.stone, { x, y: 3.28, z, jitter: 0.04, smooth: false });
+      body.add(new BoxGeometry(0.6, 0.1, 0.6), P.stoneDark, { x, y: 0.79, z, jitter: 0.04, smooth: false });
+    }
   }
-  body.add(new BoxGeometry(5.4, 0.4, 5.4), P.stone, { y: 3.65, jitter: 0.04 });
-  body.add(new ConeGeometry(4.4, 1.6, 4), P.roof, { y: 4.55, ry: Math.PI / 4, jitter: 0.05, smooth: false });
-  body.add(new BoxGeometry(0.9, 1.6, 0.15), P.woodDark, { y: 1.6, z: 2.6 });
-  body.add(new CylinderGeometry(0.5, 0.6, 0.4, 8), P.gold, { x: -3.0, y: 0.2, z: 2.6 });
-  body.add(new BoxGeometry(1.0, 0.5, 0.6), P.wood, { x: 3.0, y: 0.25, z: -2.4, ry: 0.4 });
+  // Inner wall of the sanctuary and its doorway.
+  body.add(new BoxGeometry(3.0, 2.1, 3.0), P.stone, { y: 1.85, jitter: 0.05 });
+  body.add(new BoxGeometry(0.95, 1.5, 0.18), P.woodDark, { y: 1.32, z: 1.56, jitter: 0.05 });
+  body.add(new BoxGeometry(1.25, 0.16, 0.28), P.gold, { y: 2.1, z: 1.58, jitter: 0.04, smooth: false });
+  // Architrave and frieze.
+  body.add(new BoxGeometry(6.0, 0.42, 5.6), P.stone, { y: 3.56, jitter: 0.04, smooth: false });
+  body.add(new BoxGeometry(5.7, 0.18, 5.3), P.gold, { y: 3.85, jitter: 0.04, smooth: false });
+  // Gabled roof: two slopes and a ridge beam.
+  body.add(new BoxGeometry(4.05, 0.16, 5.4), P.roof, { x: -1.55, y: 4.65, rz: 0.42, jitter: 0.05, smooth: false });
+  body.add(new BoxGeometry(4.05, 0.16, 5.4), P.roof, { x: 1.55, y: 4.65, rz: -0.42, jitter: 0.05, smooth: false });
+  body.add(new CylinderGeometry(0.12, 0.12, 5.5, 6), P.woodDark, { y: 5.45, rx: Math.PI / 2, jitter: 0.04 });
+  // Pediments front and back: triangular gable walls under the roof.
+  for (const z of [2.7, -2.7]) {
+    body.add(new CylinderGeometry(2.9, 2.9, 0.16, 3), P.stone, { y: 4.39, z, rx: Math.PI / 2, rz: Math.PI, sz: 0.31, jitter: 0.04, smooth: false });
+  }
+  // Braziers flanking the entrance steps.
+  for (const side of [-1, 1]) {
+    body.add(new CylinderGeometry(0.16, 0.26, 0.8, 7), P.stoneDark, { x: side * 2.9, y: 0.9, z: 3.0, jitter: 0.04 });
+    body.add(new CylinderGeometry(0.42, 0.2, 0.3, 8), P.gold, { x: side * 2.9, y: 1.4, z: 3.0, jitter: 0.03 });
+    body.add(new ConeGeometry(0.24, 0.5, 6), new Color("#ff9b3d"), { x: side * 2.9, y: 1.75, z: 3.0, jitter: 0.1 });
+  }
 
   const accent = new ModelBuilder(210);
   // Great banner takes the player's colour.
-  accent.add(new CylinderGeometry(0.05, 0.05, 3.4, 6), P.wood, { x: 0, y: 5.2, z: 3.0 });
-  accent.add(new BoxGeometry(1.6, 1.0, 0.06), WHITE, { x: 0, y: 5.6, z: 3.0 });
+  accent.add(new CylinderGeometry(0.05, 0.05, 4.2, 6), P.wood, { x: 3.4, y: 2.4, z: 3.0 });
+  accent.add(new BoxGeometry(1.7, 1.05, 0.06), WHITE, { x: 4.25, y: 3.9, z: 3.0 });
+  accent.add(new BoxGeometry(1.7, 0.22, 0.07), WHITE, { x: 4.25, y: 3.25, z: 3.0 });
+  // A second pennant on the roof ridge.
+  accent.add(new BoxGeometry(0.06, 0.9, 0.06), P.wood, { y: 6.1, jitter: 0.02 });
+  accent.add(new BoxGeometry(0.7, 0.5, 0.05), WHITE, { x: 0.36, y: 6.25 });
 
   return { body: body.build(), accent: accent.build() };
 }

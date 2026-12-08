@@ -25,26 +25,39 @@ const LEATHER = new Color("#7a5a36");
 const WOOD_DARK = new Color("#5f4527");
 const WHITE = new Color("#ffffff");
 
-/** A villager: legs, tunic, arms, head and hair, about 1.9 units tall. */
+/** A villager: legs with feet, tunic, belt, arms with hands, head, hair and a tool, about 1.9 units tall. */
 function buildVillager(): UnitModel {
   const body = new ModelBuilder(101);
-  // Legs.
-  body.add(new CylinderGeometry(0.09, 0.11, 0.55, 6), SKIN_DARK, { x: -0.13, y: 0.28, jitter: 0.06 });
-  body.add(new CylinderGeometry(0.09, 0.11, 0.55, 6), SKIN_DARK, { x: 0.13, y: 0.28, jitter: 0.06 });
-  // Torso.
-  body.add(new CylinderGeometry(0.2, 0.26, 0.62, 8), LEATHER, { y: 0.86, jitter: 0.08 });
-  // Arms.
-  body.add(new CylinderGeometry(0.06, 0.07, 0.5, 6), SKIN, { x: -0.3, y: 1.0, rz: 0.25, jitter: 0.06 });
-  body.add(new CylinderGeometry(0.06, 0.07, 0.5, 6), SKIN, { x: 0.3, y: 1.0, rz: -0.25, jitter: 0.06 });
-  // Head and hair.
-  body.add(new SphereGeometry(0.19, 10, 8), SKIN, { y: 1.42, jitter: 0.04 });
-  body.add(new SphereGeometry(0.2, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), HAIR, { y: 1.46, jitter: 0.05 });
+  // Legs and bare feet.
+  for (const side of [-1, 1]) {
+    body.add(new CylinderGeometry(0.075, 0.1, 0.5, 7), SKIN, { x: side * 0.12, y: 0.3, jitter: 0.06 });
+    body.add(new BoxGeometry(0.16, 0.09, 0.24), LEATHER, { x: side * 0.12, y: 0.06, z: 0.04, jitter: 0.05 });
+  }
+  // Torso and shoulders.
+  body.add(new CylinderGeometry(0.17, 0.22, 0.46, 8), LEATHER, { y: 0.98, jitter: 0.08 });
+  body.add(new SphereGeometry(0.2, 8, 6), LEATHER, { y: 1.16, sy: 0.55, jitter: 0.06 });
+  // Arms: upper arm, forearm and hand.
+  for (const side of [-1, 1]) {
+    body.add(new CylinderGeometry(0.055, 0.065, 0.3, 6), SKIN, { x: side * 0.26, y: 1.08, rz: side * 0.28, jitter: 0.06 });
+    body.add(new CylinderGeometry(0.045, 0.055, 0.28, 6), SKIN, { x: side * 0.32, y: 0.84, rz: side * 0.1, jitter: 0.06 });
+    body.add(new SphereGeometry(0.06, 6, 5), SKIN_DARK, { x: side * 0.33, y: 0.72, jitter: 0.05 });
+  }
+  // Neck, head, hair and a short beard.
+  body.add(new CylinderGeometry(0.07, 0.08, 0.12, 6), SKIN_DARK, { y: 1.3, jitter: 0.05 });
+  body.add(new SphereGeometry(0.21, 12, 10), SKIN, { y: 1.47, jitter: 0.04 });
+  body.add(new SphereGeometry(0.22, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.52), HAIR, { y: 1.51, jitter: 0.05 });
+  body.add(new SphereGeometry(0.13, 8, 5, 0, Math.PI, Math.PI * 0.55, Math.PI * 0.35), HAIR, { y: 1.4, z: 0.14, rx: 0.2, jitter: 0.05 });
+  // A farm tool resting on the shoulder: handle and iron head.
+  body.add(new CylinderGeometry(0.022, 0.022, 0.9, 5), WOOD_DARK, { x: 0.3, y: 1.25, rz: 0.55, jitter: 0.05 });
+  body.add(new BoxGeometry(0.16, 0.08, 0.05), HELMET, { x: 0.52, y: 1.6, rz: 0.55, jitter: 0.05 });
 
   const accent = new ModelBuilder(102);
-  // The tunic takes the player's colour.
-  accent.add(new CylinderGeometry(0.22, 0.3, 0.5, 8), WHITE, { y: 0.78, jitter: 0.03 });
+  // The knee-length tunic takes the player's colour.
+  accent.add(new CylinderGeometry(0.2, 0.27, 0.36, 9), WHITE, { y: 0.75, jitter: 0.03 });
+  // A leather belt over it.
+  accent.add(new CylinderGeometry(0.225, 0.235, 0.08, 9), LEATHER, { y: 0.92, jitter: 0.03 });
   // A small shoulder strap.
-  accent.add(new BoxGeometry(0.42, 0.08, 0.1), WHITE, { y: 1.05, rz: 0.5, jitter: 0.03 });
+  accent.add(new BoxGeometry(0.36, 0.07, 0.09), WHITE, { y: 1.14, rz: 0.5, jitter: 0.03 });
 
   return { body: body.build(), accent: accent.build() };
 }

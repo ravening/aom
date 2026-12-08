@@ -75,6 +75,10 @@ const target = await page.evaluate(() => {
     const cell = dbg.sim.grid.cellCentre(free.cx, free.cz);
     const s = project(cell.x, cell.z);
     if (s.sx < 40 || s.sx > window.innerWidth - 40 || s.sy < 40 || s.sy > window.innerHeight - 40) continue;
+    // The click must land on the 3D canvas, not on a HUD panel over it.
+    if (document.elementFromPoint(s.sx, s.sy)?.id !== "scene") continue;
+    // And the scout must be able to walk there, or the order would be a no-op.
+    if (!dbg.sim.grid.findPath(scout.x, scout.z, cell.x, cell.z)) continue;
     const hit = dbg.input.hitAt(s.sx, s.sy, false);
     if (hit.unit || hit.otherUnit || hit.building) continue;
     if (!hit.ground) continue;
@@ -85,6 +89,12 @@ const target = await page.evaluate(() => {
   return { x: cell.x, z: cell.z, sx: s.sx, sy: s.sy };
 });
 await page.mouse.click(target.sx, target.sy, { button: "right" });
+await page.waitForTimeout(150);
+const afterClick = await page.evaluate((id) => {
+  const dbg = window.__pantheonClash;
+  const scout = dbg.sim.units.find((u) => u.id === id);
+  return { state: scout.state, path: scout.path ? scout.path.length : null, pIndex: scout.pathIndex };
+}, scoutScreen.id);
 await page.waitForTimeout(2500);
 const scoutAfter = await page.evaluate((id) => {
   const dbg = window.__pantheonClash;
@@ -144,9 +154,13 @@ writeFileSync(join(outputFolder, "console.log"), messages.join("\n") + "\n");
 
 const result = {
   selectionText,
+  scoutStart: { x: scoutScreen.sx0, z: scoutScreen.sz0 },
+  moveTarget: target,
+  afterClick,
   scoutAfter,
   scoutFinal,
-  movedDistance: Math.hypot(scoutFinal.x - scoutAfter.x, scoutFinal.z - scoutAfter.z),
+  // Measured from where the scout started: it may already have arrived by the first snapshot.
+  movedDistance: Math.hypot(scoutAfter.x - scoutScreen.sx0, scoutAfter.z - scoutScreen.sz0),
   boxSelectionText,
   chatLines,
   chatOpenAfter,

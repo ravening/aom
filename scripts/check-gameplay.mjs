@@ -129,6 +129,12 @@ const age = await ev(() => {
   return dbg.sim.startAgeAdvance(0);
 });
 for (let i = 0; i < 20 * 45; i++) await ev(() => window.__pantheonClash.sim.tick(1 / 20));
+// The god-choice dialog opens via the frame loop after the age-up event: wait for it.
+for (let i = 0; i < 40; i++) {
+  const open = await ev(() => !document.getElementById("god-choice").classList.contains("hidden"));
+  if (open) break;
+  await page.waitForTimeout(250);
+}
 const godChoice = await ev(() => {
   const dbg = window.__pantheonClash;
   const open = !document.getElementById("god-choice").classList.contains("hidden");

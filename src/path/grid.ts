@@ -357,6 +357,93 @@ export class PathGrid {
     return true;
   }
 
+  /**
+   * Whether a unit may step from one cell to a neighbour: the target must be
+   * walkable, and a diagonal step may not squeeze between two blocked cells.
+   * Pathfinding and land connectivity both use this, so they agree.
+   */
+  private canStep(cx: number, cz: number, dx: number, dz: number): boolean {
+    const nx = cx + dx;
+    const nz = cz + dz;
+    if (nx < 0 || nz < 0 || nx >= this.cols || nz >= this.rows) return false;
+    if (this.blocked[nz * this.cols + nx] !== FREE) return false;
+    if (dx !== 0 && dz !== 0 && (this.blocked[cz * this.cols + nx] !== FREE || this.blocked[nz * this.cols + cx] !== FREE)) {
+      return false;
+    }
+    return true;
+  }
+
+  /** Size of the walkable component containing a world position (0 when blocked). */
+  componentSizeAt(x: number, z: number): number {
+    const start = this.nearestFree(x, z, 2);
+    if (!start) return 0;
+    const total = this.cols * this.rows;
+    const seen = new Uint8Array(total);
+    const queue: number[] = [this.cellIndex(start.cx, start.cz)];
+    seen[queue[0]!] = 1;
+    let size = 0;
+    while (queue.length > 0) {
+      const cell = queue.pop()!;
+      size++;
+      const cx = cell % this.cols;
+      const cz = Math.floor(cell / this.cols);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          if (!this.canStep(cx, cz, dx, dz)) continue;
+          const index = (cz + dz) * this.cols + cx + dx;
+          if (seen[index]) continue;
+          seen[index] = 1;
+          queue.push(index);
+        }
+      }
+    }
+    return size;
+  }
+
+  /**
+   * The walkable cell nearest to (x, z) that is connected to (anchorX, anchorZ),
+   * or null when the anchor is blocked. Used to keep starting towns on the main
+   * landmass when a settlement spot sits in a forest pocket.
+   */
+  nearestConnected(x: number, z: number, anchorX: number, anchorZ: number): { cx: number; cz: number } | null {
+    const anchor = this.nearestFree(anchorX, anchorZ);
+    if (!anchor) return null;
+    const total = this.cols * this.rows;
+    const seen = new Uint8Array(total);
+    const queue: number[] = [this.cellIndex(anchor.cx, anchor.cz)];
+    seen[queue[0]!] = 1;
+    while (queue.length > 0) {
+      const cell = queue.pop()!;
+      const cx = cell % this.cols;
+      const cz = Math.floor(cell / this.cols);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          if (!this.canStep(cx, cz, dx, dz)) continue;
+          const index = (cz + dz) * this.cols + cx + dx;
+          if (seen[index]) continue;
+          seen[index] = 1;
+          queue.push(index);
+        }
+      }
+    }
+    const from = this.cellAt(x, z);
+    let best: { cx: number; cz: number } | null = null;
+    let bestDistance = Infinity;
+    for (let index = 0; index < total; index++) {
+      if (!seen[index]) continue;
+      const cx = index % this.cols;
+      const cz = Math.floor(index / this.cols);
+      const distance = Math.hypot(cx - from.cx, cz - from.cz);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = { cx, cz };
+      }
+    }
+    return best;
+  }
+
   /** The connected pieces of walkable land, each with a cell inside it and its size. */
   landComponents(minSize = 12): { cx: number; cz: number; size: number }[] {
     const total = this.cols * this.rows;
@@ -380,11 +467,9 @@ export class PathGrid {
         for (let dz = -1; dz <= 1; dz++) {
           for (let dx = -1; dx <= 1; dx++) {
             if (dx === 0 && dz === 0) continue;
-            const nx = cx + dx;
-            const nz = cz + dz;
-            if (nx < 0 || nz < 0 || nx >= this.cols || nz >= this.rows) continue;
-            const n = nz * this.cols + nx;
-            if (this.blocked[n] !== FREE || component[n] !== -1) continue;
+            if (!this.canStep(cx, cz, dx, dz)) continue;
+            const n = (cz + dz) * this.cols + cx + dx;
+            if (component[n] !== -1) continue;
             component[n] = id;
             queue.push(n);
           }
@@ -507,13 +592,9 @@ export class PathGrid {
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (dx === 0 && dz === 0) continue;
+          if (!this.canStep(cx, cz, dx, dz)) continue;
           const nx = cx + dx;
           const nz = cz + dz;
-          if (this.isBlockedCell(nx, nz)) continue;
-          // No cutting corners diagonally between two blocked cells.
-          if (dx !== 0 && dz !== 0 && (this.isBlockedCell(cx + dx, cz) || this.isBlockedCell(cx, cz + dz))) {
-            continue;
-          }
           const index = this.cellIndex(nx, nz);
           if (closed[index]) continue;
           const cost = dx !== 0 && dz !== 0 ? SQRT2 : 1;

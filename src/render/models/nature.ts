@@ -159,11 +159,12 @@ export function buildNatureModels(): NatureModels {
   pine.add(new ConeGeometry(1.2, 2.0, 9), needleLight, { y: 3.75, ry: 0.35, jitter: 0.18, smooth: false });
   pine.add(new ConeGeometry(0.82, 1.8, 9), needleDark, { y: 4.9, ry: 0.7, jitter: 0.18, smooth: false });
 
-  // Rock: two weathered stones leaning on each other.
+  // Rock: a cluster of weathered stones of different sizes.
   const stone = new Color("#8c877c");
   const stoneDark = new Color("#726d63");
+  const stoneLight = new Color("#a39d90");
   const rock = new ModelBuilder(37);
-  rock.add(new DodecahedronGeometry(0.95, 0), stone, { y: 0.42, sx: 1.35, sy: 0.75, sz: 1.05, jitter: 0.14, smooth: false });
+  rock.add(new DodecahedronGeometry(0.95, 0), stone, { y: 0.42, sx: 1.35, sy: 0.75, sz: 1.05, ry: 0.3, jitter: 0.14, smooth: false });
   rock.add(new DodecahedronGeometry(0.55, 0), stoneDark, {
     x: 0.85,
     y: 0.25,
@@ -174,6 +175,17 @@ export function buildNatureModels(): NatureModels {
     jitter: 0.14,
     smooth: false,
   });
+  rock.add(new DodecahedronGeometry(0.34, 0), stoneLight, {
+    x: -0.75,
+    y: 0.16,
+    z: 0.55,
+    ry: 1.9,
+    sx: 1.2,
+    sy: 0.6,
+    jitter: 0.16,
+    smooth: false,
+  });
+  rock.add(new DodecahedronGeometry(0.22, 0), stone, { x: -0.15, y: 1.0, z: -0.35, ry: 2.6, jitter: 0.16, smooth: false });
 
   // Gold mine: a flat-topped boulder with gold nuggets showing in its top and sides.
   const goldRock = new ModelBuilder(41);

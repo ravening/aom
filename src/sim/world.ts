@@ -157,6 +157,8 @@ export interface WorldOptions {
   extraSettlements?: readonly { x: number; z: number }[];
   /** Overrides the automatic settlement count (Nomad wants more). */
   settlementCount?: number;
+  /** How many players will start here, so there are enough settlement spots for all of them. */
+  playerCount?: number;
 }
 
 /** A fixed spot on the map where a Town Center may be built. */
@@ -227,7 +229,7 @@ export class World {
     this.props = [...props];
     this.grid = new PathGrid(terrain, this.props);
     this.separationPadding = options.separationPadding ?? 0.15;
-    this.generateSettlements(options.extraSettlements ?? [], options.settlementCount);
+    this.generateSettlements(options.extraSettlements ?? [], options.settlementCount, options.playerCount ?? 0);
   }
 
   /**
@@ -235,20 +237,24 @@ export class World {
    * enough gets some), spread apart and clear of trees and rocks. More players
    * mean more spots; sea maps get spots on every island.
    */
-  private generateSettlements(extra: readonly { x: number; z: number }[], countOverride?: number): void {
-    const count = countOverride ?? 4 + this.players.length * 2;
+  private generateSettlements(extra: readonly { x: number; z: number }[], countOverride?: number, playerCount = 0): void {
+    const count = countOverride ?? 4 + playerCount * 2;
+    // Never fewer spots than players: every player needs a town.
+    const wanted = Math.max(count + extra.length, playerCount);
     const rng = new Rng(0x5e77);
     const components = this.grid.landComponents(30);
+    if (components.length === 0) return;
+    const totalSize = components.reduce((sum, c) => sum + c.size, 0) || 1;
     const maxRadius = this.terrain.cells * this.terrain.cellSize * 0.46;
 
-    const clearOf = (x: number, z: number, others: readonly { x: number; z: number }[]): boolean => {
+    const clearOf = (x: number, z: number, others: readonly { x: number; z: number }[], spacing = 16, propClearance = 5): boolean => {
       if (this.grid.isBlockedWorld(x, z)) return false;
       if (heightAtSafe(this.terrain, x, z) < this.terrain.waterLevel + 1.0) return false;
       for (const prop of this.props) {
-        if (prop.kind !== "fish" && Math.hypot(prop.x - x, prop.z - z) < 5) return false;
+        if (prop.kind !== "fish" && Math.hypot(prop.x - x, prop.z - z) < propClearance) return false;
       }
       for (const spot of others) {
-        if (Math.hypot(spot.x - x, spot.z - z) < 16) return false;
+        if (Math.hypot(spot.x - x, spot.z - z) < spacing) return false;
       }
       return true;
     };
@@ -261,35 +267,73 @@ export class World {
       if (clearOf(centre.x, centre.z, this.settlements)) this.settlements.push({ x: centre.x, z: centre.z, usedBy: -1 });
     }
 
-    // Then spread the rest over the components, weighted by their size.
-    const totalSize = components.reduce((sum, c) => sum + c.size, 0) || 1;
-    let attempts = 0;
-    while (this.settlements.length < count + extra.length && attempts < 6000) {
-      attempts++;
-      // Pick a component, then a random spot in its bounding region.
-      let pick = rng.range(0, totalSize);
-      let chosen = components[0]!;
-      for (const c of components) {
-        pick -= c.size;
-        if (pick <= 0) {
-          chosen = c;
-          break;
+    // Spread the rest over the components, weighted by their size. If the map is
+    // cramped (small islands, dense forest), relax the spacing and the clearance
+    // to trees so there are always enough spots for every player.
+    const spread = (spacing: number, propClearance: number, attempts: number): void => {
+      for (let i = 0; i < attempts && this.settlements.length < wanted; i++) {
+        let pick = rng.range(0, totalSize);
+        let chosen = components[0]!;
+        for (const c of components) {
+          pick -= c.size;
+          if (pick <= 0) {
+            chosen = c;
+            break;
+          }
+        }
+        const centreX = this.terrain.minX + (chosen.cx + 0.5) * this.terrain.cellSize;
+        const centreZ = this.terrain.minZ + (chosen.cz + 0.5) * this.terrain.cellSize;
+        const angle = rng.range(0, Math.PI * 2);
+        const radius = rng.range(maxRadius * 0.2, maxRadius);
+        const x = centreX + Math.cos(angle) * radius;
+        const z = centreZ + Math.sin(angle) * radius;
+        if (!clearOf(x, z, this.settlements, spacing, propClearance)) continue;
+        this.settlements.push({ x, z, usedBy: -1 });
+      }
+    };
+    spread(16, 5, 6000);
+    // Still short (a cramped island or a very dense forest): relax the spacing,
+    // but never below 8 so towns cannot overlap.
+    for (const spacing of [12, 9]) {
+      if (this.settlements.length >= wanted) break;
+      spread(spacing, 5, 4000);
+    }
+    // Last resort: scan the grid so there is at least one spot per player.
+    const minimum = Math.max(playerCount, 1);
+    for (const spacing of [8, 6]) {
+      if (this.settlements.length >= minimum) break;
+      for (let cz = 0; cz < this.grid.rows && this.settlements.length < minimum; cz++) {
+        for (let cx = 0; cx < this.grid.cols && this.settlements.length < minimum; cx++) {
+          const centre = this.grid.cellCentre(cx, cz);
+          if (!clearOf(centre.x, centre.z, this.settlements, spacing, 5)) continue;
+          this.settlements.push({ x: centre.x, z: centre.z, usedBy: -1 });
         }
       }
-      const centreX = this.terrain.minX + (chosen.cx + 0.5) * this.terrain.cellSize;
-      const centreZ = this.terrain.minZ + (chosen.cz + 0.5) * this.terrain.cellSize;
-      const angle = rng.range(0, Math.PI * 2);
-      const radius = rng.range(maxRadius * 0.2, maxRadius);
-      const x = centreX + Math.cos(angle) * radius;
-      const z = centreZ + Math.sin(angle) * radius;
-      if (!clearOf(x, z, this.settlements)) continue;
-      this.settlements.push({ x, z, usedBy: -1 });
     }
   }
 
   /** The free settlement spots. */
   freeSettlements(): Settlement[] {
     return this.settlements.filter((s) => s.usedBy === -1);
+  }
+
+  /** Smallest landmass that can host a real town: a forest pocket cannot. */
+  private minTownComponentSize(): number {
+    const main = this.grid.mainLand;
+    if (!main) return 0;
+    const anchor = this.grid.cellCentre(main.cx, main.cz);
+    return Math.max(120, this.grid.componentSizeAt(anchor.x, anchor.z) * 0.05);
+  }
+
+  /** True when a settlement spot sits on a landmass big enough to build and expand on. */
+  isPlayableSpot(x: number, z: number): boolean {
+    return this.grid.componentSizeAt(x, z) >= this.minTownComponentSize();
+  }
+
+  /** Free settlement spots a town can actually be played from, falling back to every free spot. */
+  playableSettlements(): Settlement[] {
+    const playable = this.freeSettlements().filter((s) => this.isPlayableSpot(s.x, s.z));
+    return playable.length > 0 ? playable : this.freeSettlements();
   }
 
   /** Adds a player and returns it. */
@@ -367,7 +411,8 @@ export class World {
       const offset = formationOffset(index++);
       const targetX = x + offset.dx;
       const targetZ = z + offset.dz;
-      const path = this.findPathFor(unit, unit.x, unit.z, targetX, targetZ);
+      // When the exact point is unreachable (across water), walk as close as possible.
+      const path = this.findPathFor(unit, unit.x, unit.z, targetX, targetZ) ?? this.pathTowards(unit, targetX, targetZ);
       if (!path || path.length < 2) continue;
       unit.path = path;
       unit.pathIndex = 1;
@@ -551,6 +596,31 @@ export class World {
       const spot = this.settlements.find((s) => Math.hypot(s.x - x, s.z - z) < building.def.radius + 4);
       if (spot) spot.usedBy = owner;
     }
+    return building;
+  }
+
+  /**
+   * Places a starting Town Center on connected open ground, preferring the
+   * requested settlement spot. Settlements can sit in forest pockets, so the
+   * spot is kept only when it reaches the main landmass; otherwise the nearest
+   * open cell on the main land is used. Returns where it was placed.
+   */
+  settleTown(owner: number, defId: string, x: number, z: number): Building {
+    const main = this.grid.mainLand;
+    let px = x;
+    let pz = z;
+    if (main && !this.isPlayableSpot(x, z)) {
+      const anchor = this.grid.cellCentre(main.cx, main.cz);
+      const cell = this.grid.nearestConnected(x, z, anchor.x, anchor.z);
+      if (cell) {
+        const centre = this.grid.cellCentre(cell.cx, cell.cz);
+        px = centre.x;
+        pz = centre.z;
+      }
+    }
+    const building = this.placeBuilding(defId, owner, px, pz);
+    building.state = "complete";
+    building.progress = 1;
     return building;
   }
 
@@ -1513,8 +1583,10 @@ export class World {
       const px = fromX + (toX - fromX) * t;
       const pz = fromZ + (toZ - fromZ) * t;
       const partial = this.findPathFor(unit, fromX, fromZ, px, pz);
-      if (partial && partial.length >= 2) best = partial;
-      else break;
+      // A one-point path just means the sample is in the unit's own cell: keep
+      // looking further. No path at all means the line is blocked: stop.
+      if (!partial) break;
+      if (partial.length >= 2) best = partial;
     }
     return best;
   }

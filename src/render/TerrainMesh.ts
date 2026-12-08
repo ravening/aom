@@ -68,15 +68,7 @@ export class TerrainMesh {
     const count = positions.count;
     const colours = new Float32Array(count * 3);
 
-    // Ground palettes per theme: greek grass, egyptian sand, norse snow, atlantean marble, elysium gold.
-    const themes: Record<string, { seaBed: string; sand: string; grassLight: string; grassDark: string; dryGrass: string; rock: string; rockDark: string; snow: string; snowLine: [number, number] }> = {
-      greek: { seaBed: "#9c9466", sand: "#e0cb93", grassLight: "#7fae45", grassDark: "#3f7a30", dryGrass: "#a8a854", rock: "#8e887a", rockDark: "#6f6a5f", snow: "#eef1f3", snowLine: [8.3, 9.6] },
-      egyptian: { seaBed: "#a89a6a", sand: "#e8d9a8", grassLight: "#a8a854", grassDark: "#7d8a3f", dryGrass: "#c9b96a", rock: "#9a8a6a", rockDark: "#7d6f52", snow: "#f6f1e3", snowLine: [30, 31] },
-      norse: { seaBed: "#7d8a96", sand: "#c9c2ae", grassLight: "#6a8a5a", grassDark: "#46604a", dryGrass: "#8a9070", rock: "#8e8a82", rockDark: "#6f6b63", snow: "#eef1f3", snowLine: [3.2, 4.6] },
-      atlantean: { seaBed: "#9a8a7a", sand: "#e8e0cc", grassLight: "#8ab06a", grassDark: "#5f8a4a", dryGrass: "#b8b06a", rock: "#a8a294", rockDark: "#8a8274", snow: "#f6f2e8", snowLine: [30, 31] },
-      elysium: { seaBed: "#b8a86a", sand: "#f2e2a8", grassLight: "#c9c25a", grassDark: "#9a9440", dryGrass: "#e0cf7a", rock: "#b0a488", rockDark: "#948a72", snow: "#fff6d8", snowLine: [30, 31] },
-    };
-    const t = themes[terrain.theme] ?? themes.greek!;
+    const t = groundTheme(terrain.theme);
     const seaBed = new Color(t.seaBed);
     const sand = new Color(t.sand);
     const grassLight = new Color(t.grassLight);
@@ -98,17 +90,25 @@ export class TerrainMesh {
       const height = positions.getY(index);
       const aboveWater = height - terrain.waterLevel;
 
-      // Steepness of this corner from its neighbours.
+      // Steepness and curvature of this corner from its neighbours.
       const ix = index % row;
       const iz = Math.floor(index / row);
       let steepest = 0;
+      let rise = 0;
+      let samples = 0;
       for (const [dx, dz] of NEIGHBOURS) {
         const nx = ix + dx;
         const nz = iz + dz;
         if (nx < 0 || nz < 0 || nx >= row || nz >= row) continue;
-        const difference = Math.abs(terrain.heights[nz * row + nx]! - height);
+        const neighbour = terrain.heights[nz * row + nx]!;
+        const difference = Math.abs(neighbour - height);
         if (difference > steepest) steepest = difference;
+        rise += neighbour - height;
+        samples++;
       }
+      // Concave ground (valleys, gullies) sits in its own soft shadow.
+      const hollow = samples > 0 ? Math.max(0, rise / samples) : 0;
+      const ao = 1 - smoothBetween(0.15, 1.1, hollow) * 0.45;
 
       // Grass with lighter, darker and dry patches.
       const patches = valueNoise(x * 0.045, z * 0.045, seed + 5);
@@ -135,7 +135,7 @@ export class TerrainMesh {
         colour.lerp(seaBed, depth * 0.85);
       }
 
-      const grain = 1 + (rng.next() - 0.5) * 0.05;
+      const grain = (1 + (rng.next() - 0.5) * 0.05) * ao;
       colours[index * 3] = colour.r * grain;
       colours[index * 3 + 1] = colour.g * grain;
       colours[index * 3 + 2] = colour.b * grain;
@@ -148,6 +148,32 @@ export class TerrainMesh {
     this.material.dispose();
     for (const texture of this.textures) texture.dispose();
   }
+}
+
+/** Ground colours per map theme: greek grass, egyptian sand, norse snow, atlantean marble, elysium gold. */
+export interface GroundPalette {
+  readonly seaBed: string;
+  readonly sand: string;
+  readonly grassLight: string;
+  readonly grassDark: string;
+  readonly dryGrass: string;
+  readonly rock: string;
+  readonly rockDark: string;
+  readonly snow: string;
+  readonly snowLine: [number, number];
+}
+
+const GROUND_THEMES: Record<string, GroundPalette> = {
+  greek: { seaBed: "#9c9466", sand: "#e0cb93", grassLight: "#7fae45", grassDark: "#3f7a30", dryGrass: "#a8a854", rock: "#8e887a", rockDark: "#6f6a5f", snow: "#eef1f3", snowLine: [8.3, 9.6] },
+  egyptian: { seaBed: "#a89a6a", sand: "#e8d9a8", grassLight: "#a8a854", grassDark: "#7d8a3f", dryGrass: "#c9b96a", rock: "#9a8a6a", rockDark: "#7d6f52", snow: "#f6f1e3", snowLine: [30, 31] },
+  norse: { seaBed: "#7d8a96", sand: "#c9c2ae", grassLight: "#6a8a5a", grassDark: "#46604a", dryGrass: "#8a9070", rock: "#8e8a82", rockDark: "#6f6b63", snow: "#eef1f3", snowLine: [3.2, 4.6] },
+  atlantean: { seaBed: "#9a8a7a", sand: "#e8e0cc", grassLight: "#8ab06a", grassDark: "#5f8a4a", dryGrass: "#b8b06a", rock: "#a8a294", rockDark: "#8a8274", snow: "#f6f2e8", snowLine: [30, 31] },
+  elysium: { seaBed: "#b8a86a", sand: "#f2e2a8", grassLight: "#c9c25a", grassDark: "#9a9440", dryGrass: "#e0cf7a", rock: "#b0a488", rockDark: "#948a72", snow: "#fff6d8", snowLine: [30, 31] },
+};
+
+/** The ground colours of a theme, falling back to Greek. */
+export function groundTheme(theme: string): GroundPalette {
+  return GROUND_THEMES[theme] ?? GROUND_THEMES.greek!;
 }
 
 const NEIGHBOURS: ReadonlyArray<readonly [number, number]> = [

@@ -50,7 +50,9 @@ describe("performance", () => {
     // contention, not simulation cost — so only the sustained rates are strict.)
     expect(avg).toBeLessThan(4);
     expect(p95).toBeLessThan(8);
-    expect(worst).toBeLessThan(50);
+    // A single tick can spike from GC or CPU contention under parallel test
+    // load, so the worst case only guards against a pathological one.
+    expect(worst).toBeLessThan(100);
   });
 
   it("pathfinding for a large group stays fast", () => {
