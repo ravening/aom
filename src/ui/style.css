@@ -304,6 +304,22 @@ body {
   pointer-events: none;
 }
 
+#queue-info .queue-bar {
+  margin-top: 0.25rem;
+  height: 0.4rem;
+  width: 100%;
+  min-width: 11rem;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+#queue-info .queue-bar-fill {
+  height: 100%;
+  background: #d8b25a;
+  transition: width 0.15s linear;
+}
+
 #camera-help,
 #controls-help {
   margin-top: 0.2rem;
@@ -467,6 +483,29 @@ body {
   background: rgba(125, 255, 106, 0.12);
   pointer-events: none;
   z-index: 6;
+}
+
+/* A red edge pulse when the player's own units or buildings are struck. */
+#under-attack {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 120px 36px rgba(196, 34, 24, 0.6);
+  z-index: 7;
+}
+
+#under-attack.flash {
+  animation: under-attack-pulse 0.9s ease-out;
+}
+
+@keyframes under-attack-pulse {
+  0% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
 /* ---- Minimap (bottom left) ---- */

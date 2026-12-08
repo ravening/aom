@@ -14,6 +14,16 @@ export interface CommandButton {
   onClick: () => void;
 }
 
+/** One button currently in the command panel, kept so a redraw can reuse it. */
+interface CommandButtonSlot {
+  id: string;
+  el: HTMLButtonElement;
+  label: HTMLElement;
+  sub: HTMLElement | null;
+  /** The command this element runs right now, replaced on every redraw. */
+  command: CommandButton;
+}
+
 export interface TopBarState {
   food: number;
   wood: number;
@@ -40,11 +50,13 @@ export interface Hud {
   renderCommandPanel(buttons: readonly CommandButton[]): void;
   /** Shows what is selected, or hides the panel when nothing is selected. */
   setSelectionPanel(lines: readonly string[] | null): void;
-  /** Shows the production queue of the selected building. */
-  setQueueInfo(text: string | null): void;
+  /** Shows the production queue of the selected building, with an optional 0-1 progress bar. */
+  setQueueInfo(text: string | null, progress?: number): void;
   /** Shows the drag-selection rectangle between two screen points. */
   showSelectBox(x0: number, y0: number, x1: number, y1: number): void;
   hideSelectBox(): void;
+  /** Flashes a red edge around the screen when the player's own is hit. */
+  pulseUnderAttack(): void;
   /** Opens the chat box and focuses it. */
   openChat(): void;
   closeChat(): void;
@@ -155,6 +167,7 @@ export function createHud(): Hud {
   const commandPanel = element("command-panel");
   const queueInfo = element("queue-info");
   const selectBox = element("select-box");
+  const underAttack = element("under-attack");
   const chatLog = element("chat-log");
   const chatForm = element<HTMLFormElement>("chat-form");
   const chatInput = element<HTMLInputElement>("chat-input");
@@ -205,6 +218,7 @@ export function createHud(): Hud {
   let hotkeysOpen = false;
   let saveLoadOpen = false;
   let lastTopBar = "";
+  let commandButtons: CommandButtonSlot[] = [];
 
   const api: Hud = {
     onEnter: null,
@@ -267,33 +281,52 @@ export function createHud(): Hud {
     },
 
     renderCommandPanel(buttons) {
-      commandPanel.textContent = "";
       if (buttons.length === 0) {
+        commandButtons = [];
+        commandPanel.textContent = "";
         commandPanel.classList.add("hidden");
         return;
       }
       commandPanel.classList.remove("hidden");
-      for (const button of buttons) {
-        const el = document.createElement("button");
-        el.type = "button";
-        el.className = "pc-button cmd-button";
-        el.disabled = !button.enabled;
-        el.innerHTML = "";
-        const label = document.createElement("span");
-        label.className = "cmd-label";
-        label.textContent = button.label;
-        el.appendChild(label);
-        if (button.sub) {
-          const sub = document.createElement("span");
-          sub.className = "cmd-sub";
-          sub.textContent = button.sub;
-          el.appendChild(sub);
-        }
-        el.addEventListener("click", () => {
-          if (button.enabled) button.onClick();
+      // The panel is redrawn whenever the player's resources change, so most
+      // redraws show the same commands. Those update the elements in place:
+      // replacing a button under the pointer would swallow the click.
+      const unchanged =
+        buttons.length === commandButtons.length && buttons.every((button, i) => button.id === commandButtons[i]!.id);
+      if (!unchanged) {
+        commandPanel.textContent = "";
+        commandButtons = buttons.map((command) => {
+          const el = document.createElement("button");
+          el.type = "button";
+          el.className = "pc-button cmd-button";
+          const label = document.createElement("span");
+          label.className = "cmd-label";
+          el.appendChild(label);
+          const slot: CommandButtonSlot = { id: command.id, el, label, sub: null, command };
+          el.addEventListener("click", () => {
+            if (slot.command.enabled) slot.command.onClick();
+          });
+          commandPanel.appendChild(el);
+          return slot;
         });
-        commandPanel.appendChild(el);
       }
+      buttons.forEach((command, i) => {
+        const slot = commandButtons[i]!;
+        slot.command = command;
+        slot.el.disabled = !command.enabled;
+        if (slot.label.textContent !== command.label) slot.label.textContent = command.label;
+        if (command.sub !== undefined && command.sub !== "") {
+          if (!slot.sub) {
+            slot.sub = document.createElement("span");
+            slot.sub.className = "cmd-sub";
+            slot.el.appendChild(slot.sub);
+          }
+          if (slot.sub.textContent !== command.sub) slot.sub.textContent = command.sub;
+        } else if (slot.sub) {
+          slot.sub.remove();
+          slot.sub = null;
+        }
+      });
     },
 
     setSelectionPanel(lines) {
@@ -311,13 +344,22 @@ export function createHud(): Hud {
       });
     },
 
-    setQueueInfo(text) {
+    setQueueInfo(text, progress) {
       if (text === null) {
         queueInfo.classList.add("hidden");
         queueInfo.textContent = "";
-      } else {
-        queueInfo.classList.remove("hidden");
-        queueInfo.textContent = text;
+        return;
+      }
+      queueInfo.classList.remove("hidden");
+      queueInfo.textContent = text;
+      if (progress !== undefined) {
+        const bar = document.createElement("div");
+        bar.className = "queue-bar";
+        const fill = document.createElement("div");
+        fill.className = "queue-bar-fill";
+        fill.style.width = `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%`;
+        bar.appendChild(fill);
+        queueInfo.appendChild(bar);
       }
     },
 
@@ -333,6 +375,13 @@ export function createHud(): Hud {
 
     hideSelectBox() {
       selectBox.classList.add("hidden");
+    },
+
+    pulseUnderAttack() {
+      // Restart the animation even when blows land in quick succession.
+      underAttack.classList.remove("flash");
+      void underAttack.offsetWidth;
+      underAttack.classList.add("flash");
     },
 
     openChat() {

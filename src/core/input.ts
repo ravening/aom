@@ -13,7 +13,7 @@
  * ray-casting the instanced meshes, which is exact and cheap.
  */
 import { Ray, Vector3 } from "three";
-import { heightAt } from "../sim/terrain";
+import { heightAt, type Prop, type PropKind } from "../sim/terrain";
 import { Building, Unit, type World } from "../sim/world";
 import type { Hud } from "../ui/hud";
 import type { CameraRig } from "../render/CameraRig";
@@ -29,6 +29,8 @@ export interface ClickHit {
   /** Any other unit under the point (enemy or animal), for attack/gather orders. */
   otherUnit: Unit | null;
   building: Building | null;
+  /** A tree, bush, mine or fish school under the point, by its drawn body. */
+  prop: Prop | null;
   ground: { x: number; z: number } | null;
 }
 
@@ -57,6 +59,16 @@ export interface InputHandlers {
 const PICK_RADIUS_PX = 26;
 /** Pixels the pointer must move before a press becomes a drag box. */
 const DRAG_THRESHOLD_PX = 6;
+/** How tall each resource prop is drawn, in world units at scale 1. */
+const PROP_HEIGHT: Record<PropKind, number> = {
+  tree: 4.4,
+  pine: 5.6,
+  rock: 1.4,
+  gold: 1.7,
+  berries: 1.3,
+  relic: 1.4,
+  fish: 0.6,
+};
 
 export class Input {
   private readonly cameraRig: CameraRig;
@@ -77,6 +89,7 @@ export class Input {
   private readonly ndc = new Vector3();
   private readonly groundPoint = new Vector3();
   private readonly projected = new Vector3();
+  private readonly projectedTop = new Vector3();
 
   /** False while watching a replay: orders are ignored, pause/score still work. */
   enabled = true;
@@ -109,6 +122,9 @@ export class Input {
     const other = this.anyUnitAtScreen(screenX, screenY);
     const ground = this.groundAtScreen(screenX, screenY);
     const building = ground ? this.world.buildingAt(ground.x, ground.z) : null;
+    // A tree's body is picked in screen space: the ground point behind a tall
+    // trunk sits well outside the tiny radius a prop is clicked by.
+    const prop = this.propAtScreen(screenX, screenY) ?? (ground ? this.world.propAt(ground.x, ground.z) : null);
     return {
       screenX,
       screenY,
@@ -116,8 +132,44 @@ export class Input {
       unit,
       otherUnit: other && other !== unit ? other : null,
       building,
+      prop,
       ground,
     };
+  }
+
+  /**
+   * The resource prop whose drawn body is under a screen point. Trees, mines and
+   * bushes are picked by the shape drawn on screen (trunk and crown), not by the
+   * ground point under the pointer, so hovering the leaves of a tall tree still
+   * reads as that tree.
+   */
+  propAtScreen(screenX: number, screenY: number): Prop | null {
+    const camera = this.cameraRig.camera;
+    let best: Prop | null = null;
+    let bestDistance = Infinity;
+    for (const prop of this.world.props) {
+      if (prop.resource === null || prop.amount <= 0) continue;
+      const baseY = heightAt(this.world.terrain, prop.x, prop.z);
+      this.projected.set(prop.x, baseY, prop.z).project(camera);
+      if (this.projected.z > 1 || this.projected.z < -1) continue;
+      const baseX = (this.projected.x * 0.5 + 0.5) * window.innerWidth;
+      const basePx = (-this.projected.y * 0.5 + 0.5) * window.innerHeight;
+      this.projectedTop.set(prop.x, baseY + PROP_HEIGHT[prop.kind] * prop.scale, prop.z).project(camera);
+      if (this.projectedTop.z > 1 || this.projectedTop.z < -1) continue;
+      const topX = (this.projectedTop.x * 0.5 + 0.5) * window.innerWidth;
+      const topPx = (-this.projectedTop.y * 0.5 + 0.5) * window.innerHeight;
+      // A generous band around the drawn body: half its on-screen height, and at
+      // least a few pixels so a distant tree can still be clicked.
+      const radius = Math.max(14, Math.abs(basePx - topPx) * 0.45);
+      if (screenX < Math.min(baseX, topX) - radius || screenX > Math.max(baseX, topX) + radius) continue;
+      if (screenY < Math.min(basePx, topPx) - radius || screenY > Math.max(basePx, topPx) + radius) continue;
+      const distance = Math.hypot(screenX - (baseX + topX) / 2, screenY - (basePx + topPx) / 2);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = prop;
+      }
+    }
+    return best;
   }
 
   /** The unit whose marker is closest to a screen point, or null. */
@@ -221,9 +273,21 @@ export class Input {
     };
   }
 
+  /**
+   * True when a pointer event landed on the 3D view. Clicks on HUD panels or
+   * menus must never reach the game, or pressing a button would also order
+   * units (and clear the selection the button was acting on).
+   */
+  private onGameSurface(event: MouseEvent): boolean {
+    // Only the 3D view itself is the game's surface: HUD buttons, menus,
+    // minimaps and dialogue boxes keep their clicks.
+    return event.target === this.cameraRig.canvasElement;
+  }
+
   private readonly onPointerDown = (event: PointerEvent): void => {
     if (!this.enabled) return;
     if (this.hud.isChatOpen) return;
+    if (!this.onGameSurface(event)) return;
     if (event.button === 0) {
       this.downX = event.clientX;
       this.downY = event.clientY;
@@ -235,7 +299,9 @@ export class Input {
 
   private readonly onPointerMove = (event: PointerEvent): void => {
     if (!this.enabled) return;
-    this.handlers.onHover(event.clientX, event.clientY);
+    // Hover only means something over the 3D view; a drag that started there
+    // keeps updating even when the pointer crosses a panel.
+    if (this.onGameSurface(event)) this.handlers.onHover(event.clientX, event.clientY);
     if (this.hud.isChatOpen) return;
     if (this.downX === 0 && this.downY === 0) return;
     if (!this.dragging && Math.hypot(event.clientX - this.downX, event.clientY - this.downY) > DRAG_THRESHOLD_PX) {
@@ -248,7 +314,6 @@ export class Input {
 
   private readonly onPointerUp = (event: PointerEvent): void => {
     if (!this.enabled) return;
-    if (this.hud.isChatOpen) return;
     if (event.button !== 0) return;
     const wasDragging = this.dragging;
     const startX = this.downX;
@@ -257,6 +322,10 @@ export class Input {
     this.downY = 0;
     this.dragging = false;
     this.hud.hideSelectBox();
+    if (this.hud.isChatOpen) return;
+    // A press that began on the 3D view still ends as a selection even if the
+    // pointer finishes its drag over a panel.
+    if (!wasDragging && !this.onGameSurface(event)) return;
 
     if (wasDragging) {
       this.handlers.onBoxSelect(this.boxToWorld(startX, startY, event.clientX, event.clientY), event.shiftKey);
@@ -276,6 +345,7 @@ export class Input {
   private readonly onDoubleClick = (event: MouseEvent): void => {
     if (!this.enabled) return;
     if (this.hud.isChatOpen) return;
+    if (!this.onGameSurface(event)) return;
     this.handlers.onDoubleClick(this.hitAt(event.clientX, event.clientY, event.shiftKey));
   };
 

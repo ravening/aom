@@ -31,7 +31,7 @@ export const NORSE_UNITS: readonly UnitDef[] = [
     attack: { damage: 16, type: "hack", range: 1.4, rate: 1.5 },
     armor: { hack: 1, pierce: 3, crush: 0 },
     counters: { infantry: 1.5, cavalry: 1.5, worker: 1.5 },
-    cost: { food: 60, gold: 20 }, trainTime: 14, trainsAt: "norse-barracks", minAge: "classical", model: "berserk",
+    cost: { food: 60, gold: 20 }, trainTime: 14, trainsAt: "norse-barracks", model: "berserk",
   },
   {
     id: "norse-throwing-axeman", name: "Throwing Axeman", role: "soldier", unitClass: "archer",
@@ -39,7 +39,7 @@ export const NORSE_UNITS: readonly UnitDef[] = [
     attack: { damage: 10, type: "hack", range: 6.5, rate: 1.9, ranged: true },
     armor: { hack: 0, pierce: 2, crush: 0 },
     counters: { infantry: 2, worker: 1.5 },
-    cost: { food: 40, wood: 25 }, trainTime: 13, trainsAt: "norse-barracks", minAge: "classical", model: "throwingAxeman",
+    cost: { food: 40, wood: 25 }, trainTime: 13, trainsAt: "norse-barracks", model: "throwingAxeman",
   },
   // Cavalry
   {
@@ -48,7 +48,7 @@ export const NORSE_UNITS: readonly UnitDef[] = [
     attack: { damage: 13, type: "hack", range: 1.4, rate: 1.5 },
     armor: { hack: 1, pierce: 4, crush: 0 },
     counters: { archer: 2, worker: 1.5 },
-    cost: { food: 70, gold: 30 }, trainTime: 17, trainsAt: "norse-stable", minAge: "classical", model: "raidingCavalry",
+    cost: { food: 70, gold: 30 }, trainTime: 17, trainsAt: "norse-stable", model: "raidingCavalry",
   },
   {
     id: "norse-jarl", name: "Jarl", role: "soldier", unitClass: "cavalry",

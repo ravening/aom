@@ -68,7 +68,7 @@ export interface SaveData {
     state: string;
     progress: number;
     alive: boolean;
-    queue: { unitId: string; remaining: number }[];
+    queue: { unitId: string; remaining: number; total?: number }[];
     rally: { x: number; z: number } | null;
     autoQueue: string[];
     garrisoned: number[];
@@ -194,7 +194,7 @@ export function deserializeWorld(terrain: Terrain, props: Prop[], data: SaveData
     building.state = b.state as typeof building.state;
     building.progress = b.progress;
     building.alive = b.alive;
-    for (const q of b.queue) building.trainQueue.push({ unitId: q.unitId, remaining: q.remaining });
+    for (const q of b.queue) building.trainQueue.push({ unitId: q.unitId, remaining: q.remaining, total: q.total ?? q.remaining });
     building.rally = b.rally ? { ...b.rally } : null;
     for (const a of b.autoQueue) building.autoQueue.add(a);
     building.garrisoned.push(...b.garrisoned);

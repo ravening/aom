@@ -114,7 +114,7 @@ await page.screenshot({ path: join(outputFolder, "4-arrived.png") });
 const box = await page.evaluate(() => {
   const dbg = window.__pantheonClash;
   const camera = dbg.world.cameraRig.camera;
-  const villagers = dbg.sim.units.filter((u) => u.def.id === "greek-villager");
+  const villagers = dbg.sim.units.filter((u) => u.owner === 0 && u.def.id === "greek-villager");
   const points = villagers.map((u) => {
     const p = new camera.position.constructor(u.x, dbg.groundY(u.x, u.z) + 1, u.z).project(camera);
     return { x: (p.x * 0.5 + 0.5) * window.innerWidth, y: (-p.y * 0.5 + 0.5) * window.innerHeight };
@@ -122,12 +122,17 @@ const box = await page.evaluate(() => {
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  return {
-    x0: clamp(Math.min(...xs) - 40, 10, window.innerWidth - 10),
-    y0: clamp(Math.min(...ys) - 40, 10, window.innerHeight - 10),
-    x1: clamp(Math.max(...xs) + 40, 10, window.innerWidth - 10),
-    y1: clamp(Math.max(...ys) + 40, 10, window.innerHeight - 10),
-  };
+  let x0 = clamp(Math.min(...xs) - 40, 10, window.innerWidth - 10);
+  let y0 = clamp(Math.min(...ys) - 40, 10, window.innerHeight - 10);
+  let x1 = clamp(Math.max(...xs) + 40, 10, window.innerWidth - 10);
+  let y1 = clamp(Math.max(...ys) + 40, 10, window.innerHeight - 10);
+  // The drag must start on the 3D view: nudge it towards the middle of the box
+  // until it is clear of the HUD panels.
+  for (let i = 0; i < 20 && document.elementFromPoint(x0, y0)?.id !== "scene"; i++) {
+    x0 += (x1 - x0) * 0.08;
+    y0 += (y1 - y0) * 0.08;
+  }
+  return { x0, y0, x1, y1 };
 });
 await page.mouse.move(box.x0, box.y0);
 await page.mouse.down();

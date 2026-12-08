@@ -56,6 +56,28 @@ describe("combat", () => {
     expect(d3).toBe(1);
   });
 
+  it("records where each blow lands, on units and buildings alike", () => {
+    const world = flatWorld();
+    const attacker = world.spawn("greek-toxotes", 0, 0, 0);
+    const target = world.spawn("greek-hoplite", 1, 2, 0);
+    const before = world.hitEvents.length;
+    world.dealDamage(attacker.def.attack!, "archer", attacker.def.counters, target);
+    expect(world.hitEvents.length).toBe(before + 1);
+    const hit = world.hitEvents.at(-1)!;
+    expect(hit.owner).toBe(1);
+    expect(hit.name).toBe("Hoplite");
+    expect(hit.ranged).toBe(true);
+    expect(hit.x).toBeCloseTo(target.x);
+    expect(hit.z).toBeCloseTo(target.z);
+    // A building is recorded too, so a town under siege is never silent.
+    const wall = world.placeBuilding("greek-wall", 1, 10, 10);
+    world.dealDamage(attacker.def.attack!, "archer", {}, wall);
+    const wallHit = world.hitEvents.at(-1)!;
+    expect(wallHit.owner).toBe(1);
+    expect(wallHit.name).toBe("Wall");
+    expect(wallHit.x).toBeCloseTo(wall.x);
+  });
+
   it("an aggressive unit auto-attacks an enemy that walks into its sight", () => {
     const world = flatWorld();
     const hoplite = world.spawn("greek-hoplite", 0, 0, 0);

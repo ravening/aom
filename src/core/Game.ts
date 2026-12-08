@@ -58,7 +58,8 @@ export class Game implements InputHandlers {
   private speedMultiplier = 1;
   private lightingMode = 0;
   private battleMode = false;
-  private lastDamageEvents = 0;
+  /** Seconds before another "under attack" warning is allowed. */
+  private nextUnderAttackAlert = 0;
   /** The god power waiting for a target click, or null. */
   powerTargeting: string | null = null;
   /** The computer opponents, one per computer player. */
@@ -135,6 +136,9 @@ export class Game implements InputHandlers {
     this.running = true;
     this.lastFrameTime = performance.now();
     this.frameHandle = requestAnimationFrame(this.frame);
+    // A short how-to for the opening minutes.
+    this.hud.addChatMessage("Select a villager and build a Barracks to train soldiers.", "system");
+    this.hud.addChatMessage("Select units, then right-click an enemy to attack it.", "system");
   }
 
   stop(): void {
@@ -276,6 +280,51 @@ export class Game implements InputHandlers {
         return;
       }
     }
+
+    // Gathering comes before attacking: a right-click on a deer with villagers
+    // selected is a hunt, not an order to club it to death.
+    const gatherers = units.filter((u) => u.def.role === "worker" || u.def.role === "ship");
+    // A tree, bush, mine or fish school under the cursor (picked by its drawn body).
+    const prop = hit.prop;
+    if (prop && prop.resource && prop.amount > 0 && gatherers.length > 0) {
+      if (this.sim.gatherOrder(gatherers, { kind: "prop", prop }) > 0) {
+        this.unitsView.addMarker(prop.x, prop.z, this.timeSeconds);
+        this.audio.playAck("move");
+        return;
+      }
+    }
+    // Hunt an animal under the cursor, whether the pointer is on its feet or its body.
+    const animal =
+      hit.otherUnit && hit.otherUnit.alive && hit.otherUnit.def.role === "animal" && hit.otherUnit.garrisonedIn === null
+        ? hit.otherUnit
+        : hit.ground
+          ? this.sim.units.find(
+              (u) => u.alive && u.def.role === "animal" && Math.hypot(u.x - hit.ground!.x, u.z - hit.ground!.z) < 3,
+            ) ?? null
+          : null;
+    const hunters = units.filter((u) => u.def.role === "worker");
+    if (animal && hunters.length > 0) {
+      if (this.sim.gatherOrder(hunters, { kind: "animal", unit: animal }) > 0) {
+        this.unitsView.addMarker(animal.x, animal.z, this.timeSeconds);
+        this.audio.playAck("move");
+        return;
+      }
+    }
+    // A finished farm under the cursor: endless food, worked in place.
+    if (
+      hit.building &&
+      hit.building.owner === 0 &&
+      hit.building.complete &&
+      hit.building.def.id.endsWith("-farm") &&
+      hunters.length > 0
+    ) {
+      if (this.sim.gatherOrder(hunters, { kind: "building", building: hit.building }) > 0) {
+        this.unitsView.addMarker(hit.building.x, hit.building.z, this.timeSeconds);
+        this.audio.playAck("move");
+        return;
+      }
+    }
+
     // Attack an enemy unit under the cursor.
     if (hit.otherUnit && hit.otherUnit.owner !== 0 && hit.otherUnit.garrisonedIn === null && units.some((u) => u.def.attack)) {
       if (this.sim.attackOrder(units, hit.otherUnit) > 0) {
@@ -294,24 +343,6 @@ export class Game implements InputHandlers {
     if (!hit.ground) return;
     const { x, z } = hit.ground;
 
-    // Gather from a resource under the cursor (ships gather fish, workers the rest).
-    const prop = this.sim.propAt(x, z);
-    if (prop && prop.resource && prop.amount > 0 && units.some((u) => u.def.role === "worker" || u.def.role === "ship")) {
-      if (this.sim.gatherOrder(units, { kind: "prop", prop }) > 0) {
-        this.unitsView.addMarker(x, z, this.timeSeconds);
-        this.audio.playAck("move");
-        return;
-      }
-    }
-    // Hunt an animal under the cursor.
-    const animal = this.sim.units.find((u) => u.alive && u.def.role === "animal" && Math.hypot(u.x - x, u.z - z) < 2);
-    if (animal && units.some((u) => u.def.role === "worker")) {
-      if (this.sim.gatherOrder(units, { kind: "animal", unit: animal }) > 0) {
-        this.unitsView.addMarker(x, z, this.timeSeconds);
-        this.audio.playAck("move");
-        return;
-      }
-    }
     // Continue constructing a building under the cursor.
     const building = this.sim.buildingAt(x, z);
     if (building && building.owner === 0 && !building.complete && units.some((u) => u.def.role === "worker")) {
@@ -327,11 +358,55 @@ export class Game implements InputHandlers {
   }
 
   onHover(screenX: number, screenY: number): void {
-    if (!this.placement || !this.inputRef) return;
-    const ground = this.inputRef.groundAtScreen(screenX, screenY);
-    if (!ground) return;
-    const check = this.sim.canPlace(this.placement.id, ground.x, ground.z);
-    this.buildingsView.showGhost(this.placement.model, ground.x, ground.z, check.ok);
+    const canvas = this.view.cameraRig.canvasElement;
+    if (this.placement) {
+      canvas.style.cursor = "crosshair";
+      if (!this.inputRef) return;
+      const ground = this.inputRef.groundAtScreen(screenX, screenY);
+      if (!ground) return;
+      const check = this.sim.canPlace(this.placement.id, ground.x, ground.z);
+      this.buildingsView.showGhost(this.placement.model, ground.x, ground.z, check.ok);
+      return;
+    }
+    canvas.style.cursor = this.cursorFor(screenX, screenY);
+  }
+
+  /** The cursor that tells the player what a click would do at this point. */
+  private cursorFor(screenX: number, screenY: number): string {
+    if (!this.inputRef) return "default";
+    const hit = this.inputRef.hitAt(screenX, screenY, false);
+    const units = this.selectedUnits().filter((u) => u.alive);
+    const workers = units.filter((u) => u.def.role === "worker");
+    const gatherers = units.filter((u) => u.def.role === "worker" || u.def.role === "ship");
+    const fighters = units.filter((u) => u.def.attack);
+    // A tree, bush, mine or fish school: workers and fishing ships can work it.
+    if (hit.prop) {
+      const canWork = hit.prop.kind === "fish" ? gatherers.length > 0 : workers.length > 0;
+      return canWork ? "grab" : "default";
+    }
+    if (hit.unit && hit.unit.owner === 0) return "pointer";
+    if (hit.building && hit.building.owner === 0) {
+      if (hit.building.complete && hit.building.def.id.endsWith("-farm") && workers.length > 0) return "grab";
+      return workers.length > 0 ? "pointer" : "default";
+    }
+    if (hit.otherUnit) {
+      if (hit.otherUnit.def.role === "animal") return workers.length > 0 ? "grab" : fighters.length > 0 ? "crosshair" : "default";
+      return fighters.length > 0 ? "crosshair" : "default";
+    }
+    if (hit.building) return fighters.length > 0 ? "crosshair" : "default";
+    if (hit.ground && units.length > 0) return "move";
+    return "default";
+  }
+
+  /**
+   * Warns that the player's own unit or building is taking blows: a red pulse
+   * and a chat line. Rate-limited so a long fight does not flood the log.
+   */
+  private warnUnderAttack(name: string): void {
+    if (this.timeSeconds < this.nextUnderAttackAlert) return;
+    this.nextUnderAttackAlert = this.timeSeconds + 5;
+    this.hud.addChatMessage(`Your ${name} is under attack!`, "system");
+    this.hud.pulseUnderAttack();
   }
 
   onCancel(): void {
@@ -398,8 +473,11 @@ export class Game implements InputHandlers {
     this.togglePause();
   }
 
-  /** Wired from main.ts so hover can use the input's ground picking. */
-  inputRef: { groundAtScreen: (x: number, y: number) => { x: number; z: number } | null } | null = null;
+  /** Wired from main.ts so hover can use the input's picking. */
+  inputRef: {
+    groundAtScreen: (x: number, y: number) => { x: number; z: number } | null;
+    hitAt: (x: number, y: number, additive: boolean) => ClickHit;
+  } | null = null;
 
   onChatSubmit(text: string): void {
     this.hud.addChatMessage(`You: ${text}`, "player");
@@ -424,6 +502,7 @@ export class Game implements InputHandlers {
   /** Enters build mode for a building (from a command-panel button). */
   startPlacement(defId: string): void {
     this.placement = buildingDef(defId);
+    this.hud.addChatMessage(`Placing ${this.placement.name}: left click on the ground to build, right click to cancel.`, "system");
     this.audio.playClick();
   }
 
@@ -438,7 +517,9 @@ export class Game implements InputHandlers {
     const def = this.placement;
     const check = this.sim.canPlace(def.id, ground.x, ground.z);
     if (!check.ok) {
-      this.hud.addChatMessage(check.reason, "system");
+      // Show the refused spot in red and say why, so the click is never silent.
+      this.buildingsView.showGhost(def.model, ground.x, ground.z, false);
+      this.hud.addChatMessage(`Cannot build ${def.name} here: ${check.reason.toLowerCase()}.`, "system");
       this.audio.playAck("error");
       return;
     }
@@ -452,6 +533,13 @@ export class Game implements InputHandlers {
     const building = this.sim.placeBuilding(def.id, 0, ground.x, ground.z);
     const workers = this.selectedUnits().filter((u) => u.def.role === "worker" && u.alive);
     if (workers.length > 0) this.sim.buildOrder(workers, building);
+    // Say it when no worker can get there, instead of leaving them standing.
+    const reachable = workers.some(
+      (u) => u.path !== null || Math.hypot(building.x - u.x, building.z - u.z) <= def.radius + 1.6,
+    );
+    if (workers.length > 0 && !reachable) {
+      this.hud.addChatMessage(`No way to reach the ${def.name.toLowerCase()}: your workers cannot walk there.`, "system");
+    }
     this.audio.playAck("move");
     this.cancelPlacement();
     this.refreshSelection();
@@ -639,30 +727,49 @@ export class Game implements InputHandlers {
       this.hud.setSelectionPanel(null);
       this.hud.renderCommandPanel([]);
       this.hud.setQueueInfo(null);
+      this.lastSelectionKey = "";
       return;
     }
-    if (this.selection.length === 1) {
-      const s = this.selection[0]!;
-      if (s instanceof Unit) {
-        const lines = [s.def.name, `${Math.ceil(s.hp)}/${s.def.hitPoints} hp`];
-        if (s.def.attack) {
-          const a = s.def.attack;
-          lines.push(`Attack ${a.damage} ${a.type}, range ${a.range}`);
-        }
-        if (s.def.armor) lines.push(`Armour ${s.def.armor.hack}/${s.def.armor.pierce}/${s.def.armor.crush}`);
-        lines.push(s.state === "gather" ? `Gathering ${s.gatherResource} (${s.carry} carried)` : s.state === "build" ? "Building" : s.state);
-        this.hud.setSelectionPanel(lines);
-      } else {
-        this.hud.setSelectionPanel([
-          s.def.name,
-          `${Math.ceil(s.hp)}/${s.def.hitPoints} hp`,
-          s.complete ? "Ready" : `Under construction: ${Math.round(s.progress * 100)}%`,
-        ]);
-      }
-    } else {
-      this.hud.setSelectionPanel([`${this.selection.length} selected`, `${units.length} units, ${buildings.length} buildings`]);
-    }
+    const lines = this.selectionLines(units, buildings);
+    this.lastSelectionKey = lines ? lines.join("\n") : "";
+    this.hud.setSelectionPanel(lines);
     this.renderCommandButtons();
+  }
+
+  /**
+   * The panel text for what is selected. One unit shows its hit points and what
+   * it is doing right now, so it has to be rebuilt while the unit works.
+   */
+  private selectionLines(units: Unit[], buildings: Building[]): string[] | null {
+    if (this.selection.length === 0) return null;
+    if (this.selection.length > 1) {
+      return [`${this.selection.length} selected`, `${units.length} units, ${buildings.length} buildings`];
+    }
+    const s = this.selection[0]!;
+    if (s instanceof Unit) {
+      const lines = [s.def.name, `${Math.ceil(s.hp)}/${s.def.hitPoints} hp`];
+      if (s.def.attack) {
+        const a = s.def.attack;
+        lines.push(`Attack ${a.damage} ${a.type}, range ${a.range}`);
+      }
+      if (s.def.armor) lines.push(`Armour ${s.def.armor.hack}/${s.def.armor.pierce}/${s.def.armor.crush}`);
+      lines.push(s.state === "gather" ? `Gathering ${s.gatherResource} (${s.carry} carried)` : s.state === "build" ? "Building" : s.state);
+      return lines;
+    }
+    return [s.def.name, `${Math.ceil(s.hp)}/${s.def.hitPoints} hp`, s.complete ? "Ready" : `Under construction: ${Math.round(s.progress * 100)}%`];
+  }
+
+  /**
+   * Follows the selected unit while it works: hit points and its current job
+   * change without the player touching the selection, and a frozen panel reads
+   * as a unit that is doing nothing.
+   */
+  private refreshSelectionText(): void {
+    const lines = this.selectionLines(this.selectedUnits(), this.selectedBuildings());
+    const key = lines ? lines.join("\n") : "";
+    if (key === this.lastSelectionKey) return;
+    this.lastSelectionKey = key;
+    this.hud.setSelectionPanel(lines);
   }
 
   private renderCommandButtons(): void {
@@ -672,6 +779,33 @@ export class Game implements InputHandlers {
     const player = this.sim.player(0);
     const workers = units.filter((u) => u.def.role === "worker" && u.alive);
 
+    if (workers.length > 0) {
+      // Quick gather: send the workers to the nearest source of each resource.
+      for (const [resource, label] of [
+        ["food", "Gather food"],
+        ["wood", "Gather wood"],
+        ["gold", "Gather gold"],
+      ] as const) {
+        buttons.push({
+          id: `gather-${resource}`,
+          label,
+          sub: "nearest",
+          enabled: true,
+          onClick: () => {
+            const count = this.sim.gatherNearest(workers, resource);
+            if (count > 0) {
+              this.hud.addChatMessage(`${count} worker${count === 1 ? "" : "s"} sent to gather ${resource}.`, "system");
+              this.audio.playAck("move");
+            } else {
+              this.hud.addChatMessage(`No reachable ${resource} source nearby.`, "system");
+              this.audio.playAck("error");
+            }
+          },
+        });
+      }
+    }
+    // The build menu belongs to a band of workers on its own; with a building
+    // selected too, its train buttons matter more than a wall of houses.
     if (workers.length > 0 && buildings.length === 0) {
       for (const item of this.buildMenu()) {
         const def = buildingDef(item.defId);
@@ -789,15 +923,57 @@ export class Game implements InputHandlers {
         });
       }
     }
+    this.lastCommandKey = this.commandKey();
     this.hud.renderCommandPanel(buttons);
 
-    const training = buildings.find((b) => b.def.trains && b.trainQueue.length > 0);
-    if (training) {
-      const item = training.trainQueue[0]!;
-      this.hud.setQueueInfo(`Training ${unitDefName(item.unitId)}: ${Math.ceil(item.remaining)}s (${training.trainQueue.length} in queue)`);
-    } else {
-      this.hud.setQueueInfo(null);
+    this.updateQueueInfo();
+  }
+
+  /** What the command panel's enabled states were drawn for, so they follow the player. */
+  private lastCommandKey = "";
+
+  /** The selection panel text last drawn, so it is only rewritten when it changes. */
+  private lastSelectionKey = "";
+
+  /**
+   * Lights up (and dims again) the build and train buttons as the player's
+   * resources and population change, instead of freezing them at the moment
+   * the unit was selected: a Temple that was unaffordable when the villager was
+   * picked becomes clickable once the wood arrives.
+   */
+  private refreshCommandAffordability(): void {
+    if (this.selection.length === 0) return;
+    if (this.commandKey() === this.lastCommandKey) return;
+    this.renderCommandButtons();
+  }
+
+  /** Everything besides the selection that the command buttons' prices depend on. */
+  private commandKey(): string {
+    const player = this.sim.player(0);
+    const resources = player.resources;
+    return `${Math.floor(resources.food)}|${Math.floor(resources.wood)}|${Math.floor(resources.gold)}|${Math.floor(resources.favor)}|${this.sim.popUsed(0)}|${this.sim.popCap(0)}|${player.age}`;
+  }
+
+  /** Last queue line written, so the HUD only changes when the countdown does. */
+  private lastQueueInfo = "";
+
+  /** Shows the selected building's production queue and its live progress. */
+  private updateQueueInfo(): void {
+    const training = this.selectedBuildings().find((b) => b.def.trains && b.trainQueue.length > 0);
+    if (!training) {
+      if (this.lastQueueInfo !== "") {
+        this.lastQueueInfo = "";
+        this.hud.setQueueInfo(null);
+      }
+      return;
     }
+    const item = training.trainQueue[0]!;
+    const seconds = Math.ceil(item.remaining);
+    const key = `${item.unitId}:${seconds}:${training.trainQueue.length}`;
+    if (key === this.lastQueueInfo) return;
+    this.lastQueueInfo = key;
+    const progress = item.total > 0 ? 1 - item.remaining / item.total : 1;
+    this.hud.setQueueInfo(`Training ${unitDefName(item.unitId)}: ${seconds}s (${training.trainQueue.length} in queue)`, progress);
   }
 
   /** Opens the minor-god choice for the player's new age. */
@@ -999,6 +1175,7 @@ export class Game implements InputHandlers {
     if (!this.paused) {
       const ticks = this.clock.advance(deltaSeconds * this.speedMultiplier);
       for (let i = 0; i < ticks; i++) this.tick();
+      this.updateQueueInfo();
     }
 
     // 2. The picture.
@@ -1018,19 +1195,18 @@ export class Game implements InputHandlers {
     this.buildingsView.setSelected(this.selectedBuildings());
     this.view.render();
 
-    // 2b. Battle music while fighting, hit sounds on strikes.
+    // 2b. Battle music while fighting, hit sounds, sparks and warnings on strikes.
     const inBattle = this.sim.currentTick - this.sim.lastCombatTick < 20 * 6;
     if (inBattle !== this.battleMode) {
       this.battleMode = inBattle;
       this.audio.startMusic(inBattle ? "battle" : "calm");
     }
-    if (this.sim.damageEvents > this.lastDamageEvents) {
-      this.lastDamageEvents = this.sim.damageEvents;
+    const hits = this.sim.hitEvents.splice(0);
+    if (hits.length > 0) {
       this.audio.playHit();
-      // A red flash at the nearest fighting unit.
-      const fighter = this.sim.units.find((u) => u.alive && u.state === "attack" && u.attackTarget instanceof Unit);
-      if (fighter && fighter.attackTarget instanceof Unit) {
-        this.unitsView.addHitFlash(fighter.attackTarget.x, fighter.attackTarget.z, this.timeSeconds);
+      for (const hit of hits) {
+        this.unitsView.addHitSpark(hit.x, hit.z, this.timeSeconds, hit.ranged);
+        if (hit.owner === 0) this.warnUnderAttack(hit.name);
       }
     }
 
@@ -1049,6 +1225,8 @@ export class Game implements InputHandlers {
         popCap: this.sim.popCap(0),
         age: player.age,
       });
+      this.refreshCommandAffordability();
+      this.refreshSelectionText();
       this.minimap?.draw(this.timeSeconds, this.view.cameraRig, player.explored);
     }
   };

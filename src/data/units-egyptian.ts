@@ -48,7 +48,7 @@ export const EGYPTIAN_UNITS: readonly UnitDef[] = [
     attack: { damage: 11, type: "pierce", range: 1.4, rate: 1.8 },
     armor: { hack: 0, pierce: 5, crush: 0 },
     counters: { cavalry: 2, worker: 1.5 },
-    cost: { food: 35, gold: 15 }, trainTime: 12, trainsAt: "egyptian-barracks", minAge: "classical", model: "spearman",
+    cost: { food: 35, gold: 15 }, trainTime: 12, trainsAt: "egyptian-barracks", model: "spearman",
   },
   {
     id: "egyptian-axeman", name: "Axeman", role: "soldier", unitClass: "infantry",
@@ -56,7 +56,7 @@ export const EGYPTIAN_UNITS: readonly UnitDef[] = [
     attack: { damage: 13, type: "hack", range: 1.4, rate: 1.9 },
     armor: { hack: 2, pierce: 4, crush: 0 },
     counters: { infantry: 2, worker: 1.5 },
-    cost: { food: 40, gold: 25 }, trainTime: 13, trainsAt: "egyptian-barracks", minAge: "classical", model: "axeman",
+    cost: { food: 40, gold: 25 }, trainTime: 13, trainsAt: "egyptian-barracks", model: "axeman",
   },
   {
     id: "egyptian-mercenary", name: "Mercenary", role: "soldier", unitClass: "infantry",
@@ -73,7 +73,7 @@ export const EGYPTIAN_UNITS: readonly UnitDef[] = [
     attack: { damage: 8, type: "crush", range: 7, rate: 2.0, ranged: true },
     armor: { hack: 0, pierce: 0, crush: 0 },
     counters: { archer: 2, worker: 1.5 },
-    cost: { food: 30, wood: 20 }, trainTime: 12, trainsAt: "egyptian-barracks", minAge: "classical", model: "slinger",
+    cost: { food: 30, wood: 20 }, trainTime: 12, trainsAt: "egyptian-barracks", model: "slinger",
   },
   // Cavalry
   {
@@ -82,7 +82,7 @@ export const EGYPTIAN_UNITS: readonly UnitDef[] = [
     attack: { damage: 8, type: "pierce", range: 6.5, rate: 2.2, ranged: true },
     armor: { hack: 0, pierce: 3, crush: 0 },
     counters: { infantry: 2, worker: 1.5 },
-    cost: { wood: 40, gold: 60 }, trainTime: 18, trainsAt: "egyptian-stable", minAge: "classical", model: "chariot",
+    cost: { wood: 40, gold: 60 }, trainTime: 18, trainsAt: "egyptian-stable", model: "chariot",
   },
   {
     id: "egyptian-camel", name: "Camel Rider", role: "soldier", unitClass: "cavalry",

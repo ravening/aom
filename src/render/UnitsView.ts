@@ -8,6 +8,7 @@
  * are created per frame.
  */
 import {
+  AdditiveBlending,
   Color,
   DynamicDrawUsage,
   InstancedMesh,
@@ -19,6 +20,7 @@ import {
   Quaternion,
   RingGeometry,
   Scene,
+  SphereGeometry,
   Vector3,
 } from "three";
 import { heightAt } from "../sim/terrain";
@@ -55,7 +57,17 @@ interface Marker {
   born: number;
 }
 
+interface Spark {
+  mesh: Mesh;
+  born: number;
+  baseY: number;
+}
+
 const MARKER_LIFE_SECONDS = 0.9;
+/** How long a blow reads on the attacker: the lunge and lean last this long. */
+const STRIKE_SECONDS = 0.28;
+/** How long a hit spark lives, rising and shrinking. */
+const SPARK_LIFE_SECONDS = 0.34;
 
 export class UnitsView {
   readonly root: Object3D = new Object3D();
@@ -72,6 +84,8 @@ export class UnitsView {
   private selectedUnits: readonly Unit[] = [];
   private readonly markerPool: Mesh[] = [];
   private readonly markers: Marker[] = [];
+  private readonly sparkPool: Mesh[] = [];
+  private readonly sparks: Spark[] = [];
 
   // Scratch objects reused every frame.
   private readonly position = new Vector3();
@@ -115,10 +129,10 @@ export class UnitsView {
     // Selection rings: one flat ring per selected unit.
     this.ringMesh = this.buildRingMesh(INITIAL_RING_CAPACITY);
 
-    // Move-order markers: a pool of flat rings that grow and fade.
+    // Move-order and hit markers: a pool of flat rings that grow and fade.
     const markerGeometry = new RingGeometry(0.7, 1, 24);
     markerGeometry.rotateX(-Math.PI / 2);
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 32; i++) {
       const mesh = new Mesh(
         markerGeometry,
         new MeshBasicMaterial({ color: new Color("#ffe9a8"), transparent: true, opacity: 0, depthWrite: false }),
@@ -129,13 +143,44 @@ export class UnitsView {
       this.root.add(mesh);
     }
 
+    // Hit sparks: a bright flash that pops where a blow lands, so a fight is
+    // visible even when only a body could be seen.
+    const sparkGeometry = new SphereGeometry(0.22, 6, 4);
+    for (let i = 0; i < 24; i++) {
+      const mesh = new Mesh(
+        sparkGeometry,
+        new MeshBasicMaterial({
+          color: new Color("#ffb35a"),
+          transparent: true,
+          opacity: 0,
+          blending: AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      mesh.visible = false;
+      mesh.name = `hit-spark-${i}`;
+      this.sparkPool.push(mesh);
+      this.root.add(mesh);
+    }
+
     scene.add(this.root);
+  }
+
+  /**
+   * A free mesh from a pool, or the one held by the oldest live effect. Reusing
+   * a mesh that is still animating would leave two effects driving one object,
+   * so the stale entry is dropped from the live list first.
+   */
+  private takeMesh<T extends { mesh: Mesh }>(pool: readonly Mesh[], live: T[]): Mesh {
+    const free = pool.find((m) => !m.visible);
+    if (free !== undefined) return free;
+    const oldest = live.shift();
+    return oldest ? oldest.mesh : pool[0]!;
   }
 
   /** Adds a fading ring at a ground point, marking a move order. */
   addMarker(x: number, z: number, timeSeconds: number, color = "#ffe9a8"): void {
-    let mesh = this.markerPool.find((m) => !m.visible);
-    if (!mesh) mesh = this.markerPool[0]!;
+    const mesh = this.takeMesh(this.markerPool, this.markers);
     mesh.position.set(x, heightAt(this.world.terrain, x, z) + 0.12, z);
     mesh.visible = true;
     const material = mesh.material as MeshBasicMaterial;
@@ -145,9 +190,19 @@ export class UnitsView {
     this.markers.push({ mesh, born: timeSeconds });
   }
 
-  /** A quick red flash where a hit landed. */
-  addHitFlash(x: number, z: number, timeSeconds: number): void {
-    this.addMarker(x, z, timeSeconds, "#ff5a3c");
+  /** A quick flash where a hit landed, higher for a ranged shot. */
+  addHitSpark(x: number, z: number, timeSeconds: number, ranged = false): void {
+    const mesh = this.takeMesh(this.sparkPool, this.sparks);
+    const baseY = heightAt(this.world.terrain, x, z) + 1.1;
+    mesh.position.set(x, baseY, z);
+    mesh.visible = true;
+    const material = mesh.material as MeshBasicMaterial;
+    material.color.set(ranged ? "#ffe9a8" : "#ffb35a");
+    material.opacity = 1;
+    mesh.scale.setScalar(ranged ? 1.3 : 1.1);
+    this.sparks.push({ mesh, born: timeSeconds, baseY });
+    // A red ring on the ground under the blow, so a fight is readable at any zoom.
+    this.addMarker(x, z, timeSeconds, ranged ? "#ffd09a" : "#ff5a3c");
   }
 
   private buildRingMesh(capacity: number): InstancedMesh {
@@ -221,6 +276,15 @@ export class UnitsView {
       const moving = unit.moving;
       const bob = moving ? Math.abs(Math.sin(unit.animPhase * 2.2)) * 0.09 : 0;
       const sway = moving ? Math.sin(unit.animPhase * 2.2) * 0.06 : 0;
+      // A blow is a quick lunge toward the target with a forward lean, so a
+      // standing fight is never a still picture.
+      const attack = unit.def.attack;
+      let swing = 0;
+      if (attack && unit.state === "attack" && unit.attackCooldown > 0) {
+        const sinceStrike = attack.rate - unit.attackCooldown;
+        swing = Math.max(0, 1 - sinceStrike / STRIKE_SECONDS);
+      }
+      const lunge = swing * 0.4;
       // Ships and flying units ride on/above the water, not the sea floor.
       const isShip = unit.def.role === "ship";
       const isFlying = unit.def.flying === true;
@@ -229,10 +293,11 @@ export class UnitsView {
         : isFlying
           ? Math.max(heightAt(terrain, x, z), terrain.waterLevel) + 2.2 + bob
           : heightAt(terrain, x, z) + bob;
-      this.position.set(x, groundY, z);
+      this.position.set(x + Math.sin(unit.heading) * lunge, groundY + swing * 0.05, z + Math.cos(unit.heading) * lunge);
       this.rotation.setFromAxisAngle(this.up, unit.heading + Math.PI);
-      // A walking unit rocks slightly side to side; dead or garrisoned units sink to nothing.
-      const tilt = moving ? sway : 0;
+      // A walking unit rocks slightly side to side; a blow tips it toward the
+      // target; dead or garrisoned units sink to nothing.
+      const tilt = (moving ? sway : 0) + swing * 0.4;
       const aliveScale = unit.alive && unit.hp > 0 && unit.garrisonedIn === null ? 1 : 0.001;
       this.matrix.compose(this.position, this.rotation, this.scale.set(aliveScale, aliveScale, aliveScale));
       this.matrix.multiply(this.tiltMatrix.makeRotationX(tilt));
@@ -281,6 +346,21 @@ export class UnitsView {
       marker.mesh.scale.setScalar(0.6 + t * 2.2);
       (marker.mesh.material as MeshBasicMaterial).opacity = 0.95 * (1 - t);
     }
+
+    // Hit sparks pop, rise a little and fade fast.
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const spark = this.sparks[i]!;
+      const age = timeSeconds - spark.born;
+      if (age >= SPARK_LIFE_SECONDS) {
+        spark.mesh.visible = false;
+        this.sparks.splice(i, 1);
+        continue;
+      }
+      const t = age / SPARK_LIFE_SECONDS;
+      spark.mesh.position.y = spark.baseY + t * 0.9;
+      spark.mesh.scale.setScalar(1 - t * 0.6);
+      (spark.mesh.material as MeshBasicMaterial).opacity = 1 - t;
+    }
   }
 
   /** Remembers the selected units; update() draws one ring under each of them. */
@@ -298,6 +378,10 @@ export class UnitsView {
     this.ringMesh.geometry.dispose();
     (this.ringMesh.material as MeshBasicMaterial).dispose();
     for (const mesh of this.markerPool) {
+      mesh.geometry.dispose();
+      (mesh.material as MeshBasicMaterial).dispose();
+    }
+    for (const mesh of this.sparkPool) {
       mesh.geometry.dispose();
       (mesh.material as MeshBasicMaterial).dispose();
     }

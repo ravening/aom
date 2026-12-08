@@ -39,7 +39,9 @@ const gatherWood = await page.evaluate(() => {
   const tree = dbg.sim.props
     .filter((p) => p.kind === "tree" && p.amount > 0 && dbg.sim.grid.findPath(v.x, v.z, p.x, p.z))
     .sort((a, b) => Math.hypot(a.x - v.x, a.z - v.z) - Math.hypot(b.x - v.x, b.z - v.z))[0];
-  dbg.game.onRightClick({ screenX: 0, screenY: 0, additive: false, unit: null, otherUnit: null, building: null, ground: { x: tree.x, z: tree.z } });
+  // A real right-click folds the prop under the cursor into the hit (see
+  // input.hitAt); without it the ground point is just a walk order.
+  dbg.game.onRightClick({ screenX: 0, screenY: 0, additive: false, unit: null, otherUnit: null, building: null, prop: dbg.sim.propAt(tree.x, tree.z), ground: { x: tree.x, z: tree.z } });
   for (let i = 0; i < 20 * 90; i++) dbg.sim.tick(1 / 20);
   return { wood: dbg.sim.player(0).resources.wood, state: v.state, dist: Math.hypot(tree.x - v.x, tree.z - v.z) };
 });
@@ -115,9 +117,32 @@ const topBar = await page.evaluate(() => ({
   gold: document.getElementById("res-gold").textContent,
 }));
 
+// A build button must follow the player's resources: the Temple is greyed out
+// while the wood is short and lights up on its own once the wood arrives,
+// without the villager being selected again.
+const affordance = await page.evaluate(async () => {
+  const dbg = window.__pantheonClash;
+  const v = dbg.sim.units.find((u) => u.owner === 0 && u.def.id === "greek-villager");
+  dbg.game.onLeftClick({ screenX: 0, screenY: 0, additive: false, unit: v, otherUnit: null, building: null, ground: { x: v.x, z: v.z } });
+  const templeButton = () =>
+    Array.from(document.querySelectorAll("#command-panel .cmd-button")).find((el) => el.textContent.startsWith("Temple"));
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  dbg.sim.player(0).resources.wood = 40;
+  await wait(1200); // the panel follows the resources on the HUD refresh
+  const disabledWhenShort = templeButton().disabled;
+  dbg.sim.player(0).resources.wood = 400;
+  await wait(1200);
+  const disabledWhenAffordable = templeButton().disabled;
+  templeButton().click();
+  const placing = dbg.game.placing?.id ?? null;
+  dbg.game.onCancel();
+  return { disabledWhenShort, disabledWhenAffordable, placing };
+});
+await page.screenshot({ path: join(outputFolder, "5-temple-affordable.png") });
+
 writeFileSync(join(outputFolder, "console.log"), messages.join("\n") + "\n");
 
-const result = { gatherWood, house, train, goldAfterCheat, chatLines, topBar, problems };
+const result = { gatherWood, house, train, affordance, goldAfterCheat, chatLines, topBar, problems };
 console.log(JSON.stringify(result, null, 2));
 await browser.close();
 
@@ -130,6 +155,9 @@ const ok =
   (train.clicked || train.queue > 0) &&
   train.villagers >= train.before.villagers &&
   train.food <= train.before.food &&
+  affordance.disabledWhenShort === true &&
+  affordance.disabledWhenAffordable === false &&
+  affordance.placing === "greek-temple" &&
   goldAfterCheat >= 1050 &&
   chatLines.some((l) => l.includes("ATM OF EREBUS"));
 if (!ok) process.exit(1);

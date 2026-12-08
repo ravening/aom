@@ -118,7 +118,6 @@ const UNIT_DEFS: readonly UnitDef[] = [
     cost: { food: 40, gold: 20 },
     trainTime: 14,
     trainsAt: "greek-barracks",
-    minAge: "classical",
     model: "hoplite",
   },
   {
@@ -136,7 +135,6 @@ const UNIT_DEFS: readonly UnitDef[] = [
     cost: { food: 30, wood: 20 },
     trainTime: 12,
     trainsAt: "greek-barracks",
-    minAge: "classical",
     model: "toxotes",
   },
   {
@@ -154,7 +152,6 @@ const UNIT_DEFS: readonly UnitDef[] = [
     cost: { food: 60, gold: 40 },
     trainTime: 18,
     trainsAt: "greek-barracks",
-    minAge: "classical",
     model: "hippeus",
   },
 

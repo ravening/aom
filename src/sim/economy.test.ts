@@ -107,6 +107,54 @@ describe("economy: buildings and construction", () => {
     expect(house.progress).toBe(1);
   });
 
+  it("a build order drops the walk the worker was already on", () => {
+    // A river splits the flat island in two: the site is on the far bank.
+    const terrain = flatTerrain(40, 2);
+    const row = terrain.cells + 1;
+    for (let cz = 0; cz < row; cz++) terrain.heights[cz * row + 20] = -5;
+    const world = new World(terrain, []);
+    world.addPlayer();
+    const villager = world.spawn("greek-villager", 0, -10, 0);
+    // The worker is already walking somewhere far away when the order arrives.
+    world.moveOrder([villager], -30, -30);
+    expect(villager.path).not.toBeNull();
+    const house = world.placeBuilding("greek-house", 0, 10, 0);
+    expect(world.buildOrder([villager], house)).toBe(1);
+    // The old waypoints are gone: the worker must not march to (-30, -30) instead.
+    expect(villager.path).toBeNull();
+    run(world, 20);
+    expect(Math.hypot(villager.x + 10, villager.z)).toBeLessThan(0.6);
+    expect(villager.state).toBe("idle");
+    expect(villager.buildTarget).toBeNull();
+    expect(house.progress).toBe(0);
+  });
+
+  it("a worker that loses its way walks to the site again", () => {
+    const world = flatWorldWithProps([]);
+    const villager = world.spawn("greek-villager", 0, -12, 0);
+    const house = world.placeBuilding("greek-house", 0, 6, 0);
+    world.buildOrder([villager], house);
+    run(world, 0.2);
+    // The way is cut mid-walk (a felled tree, a closed pass): the rest of the
+    // walk has to be found again instead of the worker standing in build mode.
+    villager.path = null;
+    villager.pathIndex = 0;
+    run(world, 30);
+    expect(villager.state).toBe("idle");
+    expect(house.state).toBe("complete");
+  });
+
+  it("a worker is never ordered to build another player's building", () => {
+    const world = flatWorldWithProps([]);
+    const villager = world.spawn("greek-villager", 0, 0, 0);
+    const enemyHouse = world.placeBuilding("greek-house", 1, 6, 0);
+    expect(world.buildOrder([villager], enemyHouse)).toBe(0);
+    expect(villager.buildTarget).toBeNull();
+    expect(villager.state).not.toBe("build");
+    run(world, 10);
+    expect(enemyHouse.progress).toBe(0);
+  });
+
   it("population cap grows with finished houses", () => {
     const world = flatWorldWithProps([]);
     expect(world.popCap(0)).toBe(10);

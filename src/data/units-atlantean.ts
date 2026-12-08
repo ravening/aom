@@ -20,7 +20,7 @@ export const ATLANTEAN_UNITS: readonly UnitDef[] = [
     attack: { damage: 14, type: "pierce", range: 1.5, rate: 1.7 },
     armor: { hack: 2, pierce: 6, crush: 1 },
     counters: { cavalry: 2, worker: 1.5 },
-    cost: { food: 50, gold: 30 }, trainTime: 14, trainsAt: "atlantean-barracks", minAge: "classical", model: "lancer",
+    cost: { food: 50, gold: 30 }, trainTime: 14, trainsAt: "atlantean-barracks", model: "lancer",
   },
   {
     id: "atlantean-kataskopos", name: "Kataskopos", role: "soldier", unitClass: "cavalry",
@@ -28,7 +28,7 @@ export const ATLANTEAN_UNITS: readonly UnitDef[] = [
     attack: { damage: 10, type: "hack", range: 1.4, rate: 1.4 },
     armor: { hack: 1, pierce: 5, crush: 0 },
     counters: { archer: 2, worker: 1.5 },
-    cost: { food: 60, gold: 40 }, trainTime: 17, trainsAt: "atlantean-stable", minAge: "classical", model: "scout",
+    cost: { food: 60, gold: 40 }, trainTime: 17, trainsAt: "atlantean-stable", model: "scout",
   },
   {
     id: "atlantean-destroyer", name: "Destroyer", role: "soldier", unitClass: "siege",

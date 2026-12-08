@@ -47,10 +47,27 @@ export interface PowerEvent {
   radius: number;
 }
 
+/** One blow that landed, ready for the renderer: where it landed and on what. */
+export interface HitEvent {
+  x: number;
+  z: number;
+  /** Owner of the thing that was hit. */
+  owner: number;
+  /** Name of the thing that was hit, for the warning line. */
+  name: string;
+  /** True when the blow came from a ranged attack. */
+  ranged: boolean;
+}
+
+/** How many hit events are kept; the game empties this list every frame. */
+const MAX_HIT_EVENTS = 64;
+
 /** How much a worker carries per trip. */
 const CARRY_AMOUNT = 10;
 /** Seconds a worker spends at the source per trip. */
 const GATHER_TIME = 1.6;
+/** How close a worker without a closer walkable spot may work a source from. */
+const WORK_FROM_HERE = 6;
 /** How much food a deer carries. */
 const DEER_FOOD = 100;
 /** Seconds a finished Wonder must stand for the Wonder victory. */
@@ -107,6 +124,8 @@ export class Unit {
   foodAmount = 0;
   /** Flee cooldown for animals, so they do not re-path every tick. */
   fleeCooldown = 0;
+  /** Seconds until an idle animal wanders again. */
+  wanderCooldown = 0;
   /** Set while the Curse power has turned this unit into a goat. */
   tempDef: UnitDef | null = null;
   tempDefUntil = 0;
@@ -190,6 +209,8 @@ export class World {
   lastCombatTick = -1000;
   /** Total damage events, so the sound engine can play hit sounds. */
   damageEvents = 0;
+  /** Blows that landed since the renderer last looked, for sparks and warnings. */
+  readonly hitEvents: HitEvent[] = [];
   /** God-power visual events waiting for the renderer. */
   readonly powerEvents: PowerEvent[] = [];
   /** Tick until which Ceasefire holds. */
@@ -223,6 +244,9 @@ export class World {
 
   // Reused every tick so no objects are created while the game runs.
   private readonly buckets = new Map<number, number[]>();
+  /** Where each unit stood when the push-apart pass began, so a bad push is undone. */
+  private pushX = new Float64Array(0);
+  private pushZ = new Float64Array(0);
 
   constructor(terrain: Terrain, props: readonly Prop[], options: WorldOptions = {}) {
     this.terrain = terrain;
@@ -456,12 +480,59 @@ export class World {
     return ordered;
   }
 
+  /** True when a worker can get near enough to work this source. */
+  canGather(unit: Unit, target: GatherTarget): boolean {
+    const tx = this.targetX(target);
+    const tz = this.targetZ(target);
+    if (Math.hypot(tx - unit.x, tz - unit.z) <= WORK_FROM_HERE) return true;
+    return this.reachableSpotNear(unit, tx, tz) !== null;
+  }
+
+  /**
+   * Sends each worker to the nearest reachable source of one resource
+   * (trees, mines, bushes, animals or farms). Returns how many got an order.
+   */
+  gatherNearest(units: readonly Unit[], resource: keyof Resources): number {
+    let ordered = 0;
+    for (const unit of units) {
+      if (!unit.alive || unit.hp <= 0 || unit.def.role !== "worker" || unit.garrisonedIn !== null) continue;
+      const candidates: { target: GatherTarget; distance: number }[] = [];
+      for (const prop of this.props) {
+        if (prop.resource !== resource || prop.amount <= 0 || prop.kind === "fish") continue;
+        candidates.push({ target: { kind: "prop", prop }, distance: Math.hypot(prop.x - unit.x, prop.z - unit.z) });
+      }
+      if (resource === "food") {
+        for (const animal of this.units) {
+          if (!animal.alive || animal.def.role !== "animal" || animal.foodAmount <= 0) continue;
+          candidates.push({ target: { kind: "animal", unit: animal }, distance: Math.hypot(animal.x - unit.x, animal.z - unit.z) });
+        }
+        for (const building of this.buildings) {
+          if (!building.alive || !building.complete || building.owner !== unit.owner || !building.def.id.endsWith("-farm")) continue;
+          candidates.push({ target: { kind: "building", building }, distance: Math.hypot(building.x - unit.x, building.z - unit.z) });
+        }
+      }
+      candidates.sort((a, b) => a.distance - b.distance);
+      // Try the nearest sources in turn, with a cap so a worker in a sealed
+      // pocket cannot scan every tree on the map.
+      for (const candidate of candidates.slice(0, 16)) {
+        if (!this.canGather(unit, candidate.target)) continue;
+        ordered += this.gatherOrder([unit], candidate.target);
+        break;
+      }
+    }
+    return ordered;
+  }
+
   /** Orders worker units to construct (or repair) a building. */
   buildOrder(units: readonly Unit[], building: Building): number {
     this.actionLog?.push({ tick: this.tickCount, op: "build", args: [units.map((u) => u.id), building.id] });
+    if (!building.alive || building.complete) return 0;
     let ordered = 0;
     for (const unit of units) {
       if (unit.hp <= 0 || !unit.alive || unit.def.role === "animal" || unit.def.role === "ship" || unit.garrisonedIn !== null) continue;
+      // A worker only builds for its own player: an enemy site must never
+      // become a build target, however the order was reached.
+      if (building.owner !== unit.owner) continue;
       unit.buildTarget = building;
       unit.gatherTarget = null;
       unit.state = "build";
@@ -654,11 +725,14 @@ export class World {
       : cost;
     if (def.minAge && AGES.indexOf(player.age) < AGES.indexOf(def.minAge)) return false;
     if (!player.canAfford(scaledCost)) return false;
-    if (this.popUsed(building.owner) >= this.popCap(building.owner)) return false;
+    // Queued units have been paid for and will take population when they come
+    // out, so they count against the cap here: otherwise a queue of villagers
+    // walks the player past it.
+    if (this.popUsed(building.owner) + this.queuedPop(building.owner) >= this.popCap(building.owner)) return false;
     player.spend(scaledCost);
     const baseTime = def.trainTime ?? 10;
     const time = player.instant ? 0.01 : player.lightning ? baseTime * 0.6 : baseTime;
-    building.trainQueue.push({ unitId, remaining: time });
+    building.trainQueue.push({ unitId, remaining: time, total: time });
     return true;
   }
 
@@ -708,6 +782,10 @@ export class World {
     target.hp -= damage;
     this.lastCombatTick = this.tickCount;
     this.damageEvents++;
+    // Record where the blow landed so the picture can show a spark and the
+    // owner can be warned, even when the fight is off screen or on a building.
+    this.hitEvents.push({ x: target.x, z: target.z, owner: target.owner, name: target.def.name, ranged: attack.ranged === true });
+    if (this.hitEvents.length > MAX_HIT_EVENTS) this.hitEvents.splice(0, this.hitEvents.length - MAX_HIT_EVENTS);
     if (target.hp <= 0) {
       target.hp = 0;
       if (target instanceof Unit) {
@@ -754,6 +832,15 @@ export class World {
     let count = 0;
     for (const unit of this.units) {
       if (unit.owner === owner && unit.alive && unit.def.role !== "animal") count++;
+    }
+    return count;
+  }
+
+  /** Population already promised to units waiting in this player's queues. */
+  queuedPop(owner: number): number {
+    let count = 0;
+    for (const building of this.buildings) {
+      if (building.owner === owner) count += building.trainQueue.length;
     }
     return count;
   }
@@ -845,7 +932,10 @@ export class World {
 
     for (const unit of this.units) {
       if (!unit.alive || unit.hp <= 0 || unit.garrisonedIn !== null) continue;
-      if (unit.moving) this.stepUnit(unit, tickSeconds);
+      // A unit that has reached its work target works, even when a stray
+      // waypoint keeps its path alive: neighbours nudging it must not freeze a
+      // builder standing beside its site.
+      if (unit.moving && !this.inWorkReach(unit)) this.stepUnit(unit, tickSeconds);
       else this.workUnit(unit, tickSeconds);
     }
 
@@ -1433,6 +1523,26 @@ export class World {
     }
   }
 
+  /**
+   * True when a unit that still has waypoints has already arrived at its work:
+   * a builder beside its site, or a loaded worker at its drop-off. Workers
+   * pushed about in a crowd must not keep walking on the spot instead of
+   * doing the job they are standing at.
+   */
+  private inWorkReach(unit: Unit): boolean {
+    const site = unit.buildTarget;
+    if (unit.state === "build" && site) {
+      return Math.hypot(site.x - unit.x, site.z - unit.z) <= site.def.radius + 1.6;
+    }
+    const drop = unit.dropOff;
+    if (unit.state === "gather" && unit.gatherPhase === "toDrop" && drop !== null && unit.carry > 0) {
+      // The exact reach adds the stand-off of the nearest walkable cell; this
+      // stays just inside it so a crowded depot still unloads.
+      return Math.hypot(drop.x - unit.x, drop.z - unit.z) <= drop.def.radius + 3.7;
+    }
+    return false;
+  }
+
   /** Runs the arrival logic for units that are not walking: gathering, building. */
   private workUnit(unit: Unit, dt: number): void {
     if (unit.state === "gather" && unit.gatherTarget) {
@@ -1451,18 +1561,37 @@ export class World {
         const baseReach = target.kind === "prop" ? (target.prop.kind === "fish" ? 2.4 : 1.8) : target.kind === "building" ? target.building.def.radius + 1.8 : 2.2;
         const reach = Math.max(baseReach, standOff + 0.9);
         if (distance > reach) {
-          // The source moved (a fleeing animal) or we were pushed away: walk back to it.
-          this.sendToGatherSource(unit);
-          return;
+          // A grove can seal every cell beside a source: work it from where we
+          // stand when it is within a few paces.
+          if (distance > WORK_FROM_HERE) {
+            // Still far: walk to a spot that actually gets closer, or give up
+            // rather than standing beside it forever.
+            const spot = this.reachableSpotNear(unit, tx, tz);
+            if (spot && Math.hypot(spot.x - tx, spot.z - tz) < distance - 0.5) {
+              unit.path = spot.path;
+              unit.pathIndex = 1;
+              return;
+            }
+            // Nowhere closer to walk: work a source of the same kind that can
+            // be reached, instead of standing beside this one forever.
+            const resource = unit.gatherResource;
+            unit.state = "idle";
+            unit.gatherTarget = null;
+            this.gatherNearest([unit], resource);
+            return;
+          }
         }
         unit.gatherProgress += dt * (this.tickCount < this.rainUntil ? 1.8 : 1);
         if (unit.gatherProgress >= GATHER_TIME) {
           unit.gatherProgress = 0;
           const available = this.amountAt(target);
           if (available <= 0) {
-            // Source is exhausted: stop gathering.
+            // Source is exhausted: look for the next one of the same kind, so a
+            // worker does not stand idle beside a stump.
+            const resource = unit.gatherResource;
             unit.state = "idle";
             unit.gatherTarget = null;
+            this.gatherNearest([unit], resource);
             return;
           }
           unit.carry = Math.min(CARRY_AMOUNT, available);
@@ -1479,28 +1608,45 @@ export class World {
         // Arrived at the drop-off: deposit the load. Ships stop at the nearest
         // sailable cell, so the reach includes that stand-off distance.
         const drop = unit.dropOff;
-        if (drop) {
-          const distance = Math.hypot(drop.x - unit.x, drop.z - unit.z);
-          const edge =
-            unit.def.role === "ship"
-              ? this.grid.nearestSailable(drop.x, drop.z, 10)
-              : this.grid.nearestFree(drop.x, drop.z, 10);
-          const standOff = edge ? Math.hypot(this.grid.cellCentre(edge.cx, edge.cz).x - drop.x, this.grid.cellCentre(edge.cx, edge.cz).z - drop.z) : 0;
-          if (distance <= drop.def.radius + 2.2 + standOff + 0.6 && unit.carry > 0) {
-            this.player(unit.owner).add(unit.gatherResource, unit.carry);
-            unit.carry = 0;
-            unit.gatherPhase = "toSource";
-            this.sendToGatherSource(unit);
-          }
+        if (!drop || unit.carry <= 0) {
+          unit.gatherPhase = "toSource";
+          this.sendToGatherSource(unit);
+          return;
+        }
+        const distance = Math.hypot(drop.x - unit.x, drop.z - unit.z);
+        const edge =
+          unit.def.role === "ship"
+            ? this.grid.nearestSailable(drop.x, drop.z, 10)
+            : this.grid.nearestFree(drop.x, drop.z, 10);
+        const standOff = edge ? Math.hypot(this.grid.cellCentre(edge.cx, edge.cz).x - drop.x, this.grid.cellCentre(edge.cx, edge.cz).z - drop.z) : 0;
+        if (distance <= drop.def.radius + 2.2 + standOff + 0.6) {
+          this.player(unit.owner).add(unit.gatherResource, unit.carry);
+          unit.carry = 0;
+          unit.gatherPhase = "toSource";
+          this.sendToGatherSource(unit);
+          return;
+        }
+        // Out of range: the way to the drop-off may have been lost (a nudge in
+        // a grove can cut the path). Walk it again; when no way through exists,
+        // unload here instead of holding the load forever while standing still.
+        this.sendToDropOff(unit, drop);
+        if (!unit.moving) {
+          this.player(unit.owner).add(unit.gatherResource, unit.carry);
+          unit.carry = 0;
+          unit.gatherPhase = "toSource";
+          this.sendToGatherSource(unit);
         }
       }
     } else if (unit.state === "build" && unit.buildTarget) {
       const building = unit.buildTarget;
       const distance = Math.hypot(building.x - unit.x, building.z - unit.z);
-      if (building.complete || !building.alive) {
+      if (building.complete || !building.alive || building.owner !== unit.owner) {
         unit.state = "idle";
         unit.buildTarget = null;
       } else if (distance <= building.def.radius + 1.6) {
+        // Arrived: drop any leftover waypoints so the worker stays at the site.
+        unit.path = null;
+        unit.pathIndex = 0;
         const player = this.player(unit.owner);
         const rate = (player.instant ? 10 : 1) * (player.handicap || 1) * (player.lightning ? 1.6 : 1);
         building.progress = Math.min(1, building.progress + (rate * dt) / Math.max(1, building.def.buildTime));
@@ -1512,6 +1658,15 @@ export class World {
             building.wonderRemaining = WONDER_SECONDS;
             this.powerEvents.push({ kind: "wonder", x: building.x, z: building.z, radius: building.def.radius });
           }
+        }
+      } else {
+        // Stopped short of the site (the way was lost on the walk, or the worker
+        // was dropped there): walk the rest again, and give up rather than
+        // standing in build mode forever when no way through exists.
+        this.sendToBuilding(unit, building);
+        if (!unit.moving) {
+          unit.state = "idle";
+          unit.buildTarget = null;
         }
       }
     }
@@ -1540,29 +1695,49 @@ export class World {
     }
   }
 
-  /** Animals flee from nearby non-animal units. */
+  /** Animals flee from nearby non-animal units, and graze and wander when left alone. */
   private tickAnimals(dt: number): void {
     for (const unit of this.units) {
       if (!unit.alive || unit.def.role !== "animal") continue;
       unit.fleeCooldown -= dt;
-      if (unit.fleeCooldown > 0 || unit.moving) continue;
-      let nearest: Unit | null = null;
-      let nearestDistance = 7;
-      for (const other of this.units) {
-        if (other === unit || !other.alive || other.def.role === "animal") continue;
-        const distance = Math.hypot(other.x - unit.x, other.z - unit.z);
-        if (distance < nearestDistance) {
-          nearestDistance = distance;
-          nearest = other;
+      unit.wanderCooldown -= dt;
+      if (unit.moving) continue;
+
+      if (unit.fleeCooldown <= 0) {
+        let nearest: Unit | null = null;
+        let nearestDistance = 7;
+        for (const other of this.units) {
+          if (other === unit || !other.alive || other.def.role === "animal") continue;
+          const distance = Math.hypot(other.x - unit.x, other.z - unit.z);
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearest = other;
+          }
+        }
+        if (nearest) {
+          const awayX = unit.x + (unit.x - nearest.x) * 3;
+          const awayZ = unit.z + (unit.z - nearest.z) * 3;
+          if (this.grid.findPath(unit.x, unit.z, awayX, awayZ)) {
+            this.moveOrder([unit], awayX, awayZ);
+            unit.fleeCooldown = 1.2;
+            continue;
+          }
         }
       }
-      if (nearest) {
-        const awayX = unit.x + (unit.x - nearest.x) * 3;
-        const awayZ = unit.z + (unit.z - nearest.z) * 3;
-        if (this.grid.findPath(unit.x, unit.z, awayX, awayZ)) {
-          this.moveOrder([unit], awayX, awayZ);
-          unit.fleeCooldown = 1.2;
-        }
+
+      // A little grazing walk now and then, so deer look alive instead of frozen.
+      if (unit.wanderCooldown > 0) continue;
+      unit.wanderCooldown = 4 + animalNoise(unit.id, this.tickCount, 1) * 7;
+      // Never wander off while a worker is gathering from this animal.
+      const beingGathered = this.units.some((u) => u.gatherTarget?.kind === "animal" && u.gatherTarget.unit === unit);
+      if (beingGathered) continue;
+      const angle = animalNoise(unit.id, this.tickCount, 2) * Math.PI * 2;
+      const distance = 1.5 + animalNoise(unit.id, this.tickCount, 3) * 2.5;
+      const path = this.pathTowards(unit, unit.x + Math.cos(angle) * distance, unit.z + Math.sin(angle) * distance);
+      if (path && path.length >= 2) {
+        unit.path = path;
+        unit.pathIndex = 1;
+        unit.state = "move";
       }
     }
   }
@@ -1591,15 +1766,48 @@ export class World {
     return best;
   }
 
-  private sendToGatherSource(unit: Unit): void {
-    const target = unit.gatherTarget;
-    if (!target) return;
-    // Aim at the source itself; the path snaps to the nearest walkable cell when it is blocked.
-    const path = this.pathTowards(unit, this.targetX(target), this.targetZ(target));
-    if (path && path.length >= 2) {
-      unit.path = path;
-      unit.pathIndex = 1;
+  /**
+   * A walkable point beside a source that a unit can actually reach, with the
+   * path to it. A single A* at the closest cell can aim into a pocket sealed by
+   * trees: the worker then stops a few paces off and stands there forever.
+   * Points are scored by how far the unit must walk and how far they sit from
+   * the source, and only the best few are path-tested.
+   */
+  private reachableSpotNear(unit: Unit, x: number, z: number): { x: number; z: number; path: PathPoint[] } | null {
+    const candidates: { x: number; z: number; score: number }[] = [];
+    for (let ring = 1; ring <= 4; ring++) {
+      const radius = ring * 1.5;
+      const samples = 8 + ring * 4;
+      for (let i = 0; i < samples; i++) {
+        const angle = (i / samples) * Math.PI * 2;
+        const px = x + Math.cos(angle) * radius;
+        const pz = z + Math.sin(angle) * radius;
+        if (this.movementBlocked(unit, px, pz)) continue;
+        const score = Math.hypot(px - unit.x, pz - unit.z) + Math.hypot(px - x, pz - z);
+        candidates.push({ x: px, z: pz, score });
+      }
     }
+    candidates.sort((a, b) => a.score - b.score);
+    for (const candidate of candidates.slice(0, 12)) {
+      const path = this.findPathFor(unit, unit.x, unit.z, candidate.x, candidate.z);
+      if (path && path.length >= 2) return { x: candidate.x, z: candidate.z, path };
+    }
+    return null;
+  }
+
+  private sendToGatherSource(unit: Unit): boolean {
+    const target = unit.gatherTarget;
+    if (!target) return false;
+    const tx = this.targetX(target);
+    const tz = this.targetZ(target);
+    // Walk to a reachable spot beside the source; when the ground seals it off
+    // completely, walk as close as the straight line allows.
+    const spot = this.reachableSpotNear(unit, tx, tz);
+    const path = spot ? spot.path : this.pathTowards(unit, tx, tz);
+    if (!path || path.length < 2) return false;
+    unit.path = path;
+    unit.pathIndex = 1;
+    return true;
   }
 
   private sendToDropOff(unit: Unit, drop: Building): void {
@@ -1610,11 +1818,40 @@ export class World {
     }
   }
 
+  /**
+   * Sends a worker to a spot it can build from. The exact centre of a building
+   * is inside its own blocked footprint, so when no way reaches it the nearest
+   * reachable ring around the footprint is walked to instead.
+   */
   private sendToBuilding(unit: Unit, building: Building): void {
-    const path = this.findPathFor(unit, unit.x, unit.z, building.x + building.def.radius * 0.6, building.z + building.def.radius * 0.6);
-    if (path && path.length >= 2) {
+    // Drop the old waypoints first: a worker ordered to build must never carry
+    // on walking to wherever its last order sent it when the new way fails.
+    unit.path = null;
+    unit.pathIndex = 0;
+    const direct = this.findPathFor(unit, unit.x, unit.z, building.x + building.def.radius * 0.6, building.z + building.def.radius * 0.6);
+    if (direct && direct.length >= 2) {
+      unit.path = direct;
+      unit.pathIndex = 1;
+      return;
+    }
+    // A footprint in forest or on a shore can wall off its centre: try the ring
+    // of spots that are still within building reach, nearest to the worker first.
+    const reach = building.def.radius + 1.0;
+    const spots: { x: number; z: number; distance: number }[] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const x = building.x + Math.cos(angle) * reach;
+      const z = building.z + Math.sin(angle) * reach;
+      if (this.movementBlocked(unit, x, z)) continue;
+      spots.push({ x, z, distance: Math.hypot(x - unit.x, z - unit.z) });
+    }
+    spots.sort((a, b) => a.distance - b.distance);
+    for (const spot of spots.slice(0, 8)) {
+      const path = this.findPathFor(unit, unit.x, unit.z, spot.x, spot.z);
+      if (!path || path.length < 2) continue;
       unit.path = path;
       unit.pathIndex = 1;
+      return;
     }
   }
 
@@ -1646,8 +1883,14 @@ export class World {
     const buckets = this.buckets;
     buckets.clear();
     const cell = 2.5;
+    if (this.pushX.length < this.units.length) {
+      this.pushX = new Float64Array(this.units.length);
+      this.pushZ = new Float64Array(this.units.length);
+    }
     for (let i = 0; i < this.units.length; i++) {
       const unit = this.units[i]!;
+      this.pushX[i] = unit.x;
+      this.pushZ[i] = unit.z;
       if (!unit.alive || unit.garrisonedIn !== null) continue;
       const key = Math.floor(unit.x / cell) + Math.floor(unit.z / cell) * 4096;
       let bucket = buckets.get(key);
@@ -1675,34 +1918,67 @@ export class World {
             const dzab = b.z - a.z;
             const minDistance = a.radius + b.radius + this.separationPadding;
             const distanceSq = dxab * dxab + dzab * dzab;
-            if (distanceSq >= minDistance * minDistance || distanceSq === 0) continue;
+            if (distanceSq >= minDistance * minDistance) continue;
+            if (distanceSq < 1e-8) {
+              // Exactly stacked: nudge them apart so they can separate next tick.
+              const nudge = a.id % 2 === 0 ? 0.05 : -0.05;
+              a.x -= nudge;
+              b.x += nudge;
+              continue;
+            }
             const distance = Math.sqrt(distanceSq);
             const push = (minDistance - distance) / 2;
             const nx = dxab / distance;
             const nz = dzab / distance;
-            a.x -= nx * push;
-            a.z -= nz * push;
-            b.x += nx * push;
-            b.z += nz * push;
+            // Only push into ground the unit can stand on: pushing into a wall
+            // would just bounce it back every tick and jitter in place.
+            if (!this.movementBlocked(a, a.x - nx * push, a.z - nz * push)) {
+              a.x -= nx * push;
+              a.z -= nz * push;
+            }
+            if (!this.movementBlocked(b, b.x + nx * push, b.z + nz * push)) {
+              b.x += nx * push;
+              b.z += nz * push;
+            }
           }
         }
       }
     }
 
     // Units pushed apart must stay on ground they can actually be on.
-    for (const unit of this.units) {
+    for (let i = 0; i < this.units.length; i++) {
+      const unit = this.units[i]!;
       if (!unit.alive) continue;
-      if (this.movementBlocked(unit, unit.x, unit.z)) {
-        const free =
-          unit.def.role === "ship"
-            ? this.grid.nearestSailable(unit.x, unit.z, 4)
-            : this.grid.nearestFree(unit.x, unit.z, 3);
-        if (free) {
-          const centre = this.grid.cellCentre(free.cx, free.cz);
-          unit.x = centre.x;
-          unit.z = centre.z;
-        }
+      if (!this.movementBlocked(unit, unit.x, unit.z)) continue;
+      // Undo only the push: the spot the unit had walked to this tick is
+      // walkable, and reverting to the start of the tick would throw the whole
+      // step away, freezing the unit in place forever.
+      if (!this.movementBlocked(unit, this.pushX[i]!, this.pushZ[i]!)) {
+        unit.x = this.pushX[i]!;
+        unit.z = this.pushZ[i]!;
+        continue;
       }
+      // First undo the push: the position before this tick was walkable.
+      if (!this.movementBlocked(unit, unit.prevX, unit.prevZ)) {
+        unit.x = unit.prevX;
+        unit.z = unit.prevZ;
+        continue;
+      }
+      // Even that was blocked (spawned inside an obstacle): snap to free ground,
+      // but never onto the exact spot another unit already occupies, or a pile
+      // of units would stack forever.
+      const free =
+        unit.def.role === "ship"
+          ? this.grid.nearestSailable(unit.x, unit.z, 4)
+          : this.grid.nearestFree(unit.x, unit.z, 3);
+      if (!free) continue;
+      const centre = this.grid.cellCentre(free.cx, free.cz);
+      const taken = this.units.some(
+        (other) => other !== unit && other.alive && Math.hypot(other.x - centre.x, other.z - centre.z) < 0.5,
+      );
+      if (taken) continue;
+      unit.x = centre.x;
+      unit.z = centre.z;
     }
   }
 
@@ -1736,3 +2012,19 @@ export class World {
 }
 
 
+
+/**
+ * Deterministic 0..1 value from a few integers, used for animal wandering.
+ * Derived from the inputs alone, so a replay sees exactly the same behaviour.
+ */
+function animalNoise(id: number, tick: number, salt: number): number {
+  let h = 2166136261;
+  for (const value of [id, tick, salt]) {
+    h ^= value;
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 13;
+  h = Math.imul(h, 0x5bd1e995);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}

@@ -136,7 +136,10 @@ await page.evaluate(() => {
   if (!box.classList.contains("hidden")) document.getElementById("btn-dialogue-next").click();
 });
 await page.evaluate(() => window.__pantheonClash.game.onChatSubmit("CHANNEL SURFING"));
-await page.waitForTimeout(1500);
+// The next mission loads asynchronously (and big maps take a moment).
+await page
+  .waitForFunction(() => window.__pantheonClash?.match?.setup?.mapId === "mediterranean", null, { timeout: 30000 })
+  .catch(() => {});
 const afterSkip = await page.evaluate(() => ({
   mapId: window.__pantheonClash.match.setup.mapId,
   progress: localStorage.getItem("pantheon-clash.campaign"),

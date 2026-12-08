@@ -13,6 +13,8 @@ export interface TrainQueueItem {
   unitId: string;
   /** Seconds left until the unit appears. */
   remaining: number;
+  /** Seconds the unit takes in total, so the UI can show the progress. */
+  total: number;
 }
 
 export class Building {

@@ -54,6 +54,11 @@ export class CameraRig {
     return { x: this.x, z: this.z };
   }
 
+  /** The element the world is drawn into: pointer events on it are game input. */
+  get canvasElement(): HTMLElement {
+    return this.element;
+  }
+
   private readonly target = new Vector3();
   private readonly position = new Vector3();
 
