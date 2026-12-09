@@ -7,6 +7,7 @@ import { mapDef } from "../data/maps";
 import { culture } from "../data/cultures";
 import { majorGod, minorGodChoices } from "../data/gods";
 import { unitDef } from "../data/units";
+import { heightAt } from "../sim/terrain";
 import { AGES } from "../sim/world";
 import { Campaign } from "./campaign";
 import { MISSIONS } from "./missions";
@@ -34,6 +35,16 @@ describe("campaign missions", () => {
       for (const boss of m.enemyBosses ?? []) {
         expect(() => unitDef(boss.defId), `boss ${boss.defId}`).not.toThrow();
         expect(boss.count).toBeGreaterThan(0);
+      }
+      for (const tier of m.waveTiers ?? []) {
+        expect(tier.length).toBeGreaterThan(0);
+        for (const defId of tier) {
+          expect(() => unitDef(defId), `wave unit ${defId}`).not.toThrow();
+        }
+      }
+      for (const line of m.outro ?? []) {
+        expect(line.speaker.length).toBeGreaterThan(0);
+        expect(line.text.length).toBeGreaterThan(0);
       }
       if (m.startAge) expect(AGES).toContain(m.startAge);
       const enemyCulture = m.enemyCulture;
@@ -107,6 +118,69 @@ describe("Campaign runner", () => {
     expect(tc).toBeTruthy();
     tc!.alive = false;
     expect(c.tick(m.world)).toBe("lost");
+  });
+
+  it("a Mythic-start mission queues Classical, Heroic, then Mythic god choices", () => {
+    const c = new Campaign();
+    const m = c.prepareMission(9); // e5 "Son of Osiris" starts in the Mythic Age
+    const world = m.world;
+    expect(world.player(0).age).toBe("mythic");
+    expect(world.pendingGodChoiceAge(0)).toBe("classical");
+    for (const age of ["classical", "heroic", "mythic"] as const) {
+      expect(world.pendingGodChoiceAge(0)).toBe(age);
+      const god = minorGodChoices(world.player(0).majorGod, age, world.player(0).minorGods)[0]!;
+      world.chooseMinorGod(0, god.id);
+    }
+    expect(world.pendingGodChoiceAge(0)).toBeNull();
+    // The major god's own power plus one from each queued minor god.
+    expect(world.player(0).powers).toHaveLength(4);
+  });
+
+  it("survive missions send assault waves from the enemy town", () => {
+    const c = new Campaign();
+    const m = c.prepareMission(3); // g4: survive 300 s in waves
+    const world = m.world;
+    const enemiesBefore = world.units.filter((u) => u.owner === 1 && u.alive).length;
+    // Run 19 seconds of campaign ticks: the first wave (at 18 s) must appear.
+    for (let i = 0; i < 19 * 20; i++) expect(c.tick(world)).toBeNull();
+    const berserkers = world.units.filter((u) => u.owner === 1 && u.def.id === "norse-berserk" && u.alive);
+    expect(berserkers.length).toBeGreaterThan(0);
+    expect(world.units.filter((u) => u.owner === 1 && u.alive).length).toBeGreaterThan(enemiesBefore);
+    // The wave is ordered onto the player's Town Center, not standing idle.
+    expect(berserkers.some((u) => u.state === "attack")).toBe(true);
+  });
+
+  it("ship bosses spawn in the water, not beached on land", () => {
+    const c = new Campaign();
+    const m = c.prepareMission(17); // a3 has a leviathan boss
+    const leviathan = m.world.units.find((u) => u.def.id === "leviathan");
+    expect(leviathan).toBeTruthy();
+    expect(heightAt(m.world.terrain, leviathan!.x, leviathan!.z)).toBeLessThan(m.world.terrain.waterLevel);
+  });
+
+  it("plays the outro cutscene lines after a win, before the end card", () => {
+    const c = new Campaign();
+    const m = c.prepareMission(0);
+    const events: string[] = [];
+    let outroLines: readonly { speaker: string; text: string }[] = [];
+    let finishOutro: (() => void) | null = null;
+    c.beginMission({
+      showLine: (_s, _t, onNext) => onNext(),
+      hideDialogue: () => {},
+      showCutsceneLines: (lines, onDone) => {
+        outroLines = lines;
+        finishOutro = onDone;
+        events.push("cutscene");
+      },
+      onMissionEnd: (won, mission) => events.push(`end:${won}:${mission.id}`),
+      setObjectives: () => {},
+    });
+    c.onVictory(true);
+    expect(events).toEqual(["cutscene"]); // end card waits for the outro
+    expect(outroLines).toEqual(MISSIONS[0]!.outro);
+    finishOutro!();
+    expect(events).toEqual(["cutscene", "end:true:g1"]);
+    expect(m.world.player(0).culture).toBe("greek");
   });
 
   it("skipToNext unlocks the following mission", () => {

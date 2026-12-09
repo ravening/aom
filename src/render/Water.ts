@@ -14,9 +14,6 @@ import {
   RGBAFormat,
   Scene,
   ShaderMaterial,
-  Shape,
-  ShapeGeometry,
-  Path,
   Texture,
   UniformsLib,
   UniformsUtils,
@@ -30,16 +27,16 @@ const VERTEX_SHADER = /* glsl */ `
   uniform float uWaveRadius;
 
   varying vec3 vWorldPosition;
-  varying vec3 vNormal;
 
   #include <fog_pars_vertex>
 
   void main() {
     vec3 p = position;
 
-    // Waves are strongest near the island and flat far out, where the surface is coarse.
+    // Waves are strongest near the island, dying to nothing at the edge of
+    // this sheet so it meets the flat outer sea at exactly the same height.
     float fromCentre = length(p.xz);
-    float waveStrength = 1.0 - smoothstep(uWaveRadius * 0.5, uWaveRadius * 0.92, fromCentre);
+    float waveStrength = 1.0 - smoothstep(uWaveRadius * 0.35, uWaveRadius * 0.985, fromCentre);
 
     // Three waves travelling in different directions.
     vec2 d1 = vec2(1.0, 0.3);
@@ -61,11 +58,9 @@ const VERTEX_SHADER = /* glsl */ `
 
     p.y += sin(p1) * a1 + sin(p2) * a2 + sin(p3) * a3;
 
-    // Slope of the waves, for lighting.
-    float dx = cos(p1) * a1 * f1 * d1.x + cos(p2) * a2 * f2 * d2.x + cos(p3) * a3 * f3 * d3.x;
-    float dz = cos(p1) * a1 * f1 * d1.y + cos(p2) * a2 * f2 * d2.y + cos(p3) * a3 * f3 * d3.y;
-    vNormal = normalize(vec3(-dx, 1.0, -dz));
-
+    // Lighting normals are computed per fragment (see the fragment shader):
+    // interpolating them across these coarse triangles made a woven diamond
+    // pattern of facets all over the sea.
     vec4 worldPosition = modelMatrix * vec4(p, 1.0);
     vWorldPosition = worldPosition.xyz;
 
@@ -84,13 +79,14 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uHeightRange;
   uniform float uWaterLevel;
   uniform float uTime;
+  uniform float uWaveRadius;
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
   uniform vec3 uSkyColor;
   uniform vec3 uSunDirection;
+  uniform vec3 uGlintColor;
 
   varying vec3 vWorldPosition;
-  varying vec3 vNormal;
 
   #include <fog_pars_fragment>
 
@@ -103,22 +99,39 @@ const FRAGMENT_SHADER = /* glsl */ `
     float depth = uWaterLevel - ground;
 
     vec3 viewDirection = normalize(cameraPosition - vWorldPosition);
-    // Fine ripples added here do not depend on how finely the surface is meshed,
-    // so the near and far water look the same.
+    float fromCamera = length(cameraPosition - vWorldPosition);
+
+    // The same three waves the vertex shader displaces, evaluated per
+    // fragment so the lighting slope is smooth at any mesh density.
+    float fromCentre = length(vWorldPosition.xz);
+    float waveStrength = 1.0 - smoothstep(uWaveRadius * 0.35, uWaveRadius * 0.985, fromCentre);
+    vec2 wd1 = vec2(1.0, 0.3);
+    vec2 wd2 = vec2(-0.4, 1.0);
+    vec2 wd3 = vec2(0.7, -0.8);
+    float wf1 = 0.35;
+    float wf2 = 0.6;
+    float wf3 = 1.3;
+    float wp1 = dot(vWorldPosition.xz, wd1) * wf1 + uTime * 1.1;
+    float wp2 = dot(vWorldPosition.xz, wd2) * wf2 + uTime * 1.7;
+    float wp3 = dot(vWorldPosition.xz, wd3) * wf3 + uTime * 2.3;
+    float wdx = (cos(wp1) * 0.09 * wf1 * wd1.x + cos(wp2) * 0.06 * wf2 * wd2.x + cos(wp3) * 0.03 * wf3 * wd3.x) * waveStrength * 0.55;
+    float wdz = (cos(wp1) * 0.09 * wf1 * wd1.y + cos(wp2) * 0.06 * wf2 * wd2.y + cos(wp3) * 0.03 * wf3 * wd3.y) * waveStrength * 0.55;
+    // Fine ripples on top, in two octaves. Everything fades with distance:
+    // high-frequency detail far away only shimmers as aliasing dots.
     vec2 ripplePosition = vWorldPosition.xz * 2.3;
     float rippleX = sin(ripplePosition.x * 1.3 + uTime * 1.9) * cos(ripplePosition.y * 1.1 - uTime * 1.4);
     float rippleZ = cos(ripplePosition.x * 0.9 - uTime * 1.2) * sin(ripplePosition.y * 1.5 + uTime * 1.7);
-    // A finer second octave breaks up the regular pattern of the first.
     vec2 finePosition = vWorldPosition.xz * 5.7;
     float fineX = sin(finePosition.x * 0.8 - uTime * 2.6) * cos(finePosition.y * 1.4 + uTime * 2.1);
     float fineZ = cos(finePosition.x * 1.6 + uTime * 2.3) * sin(finePosition.y * 0.7 - uTime * 2.8);
-    // Fade the ripples (and the per-vertex wave slopes) out far away, where
-    // they would only shimmer as aliasing dots.
-    float fromCamera = length(cameraPosition - vWorldPosition);
-    float rippleFade = 1.0 - smoothstep(70.0, 190.0, fromCamera);
-    float waveFade = smoothstep(40.0, 120.0, fromCamera);
-    vec3 baseNormal = normalize(mix(vNormal, vec3(0.0, 1.0, 0.0), waveFade));
-    vec3 normal = normalize(baseNormal + vec3(rippleX + fineX * 0.55, 0.0, rippleZ + fineZ * 0.55) * 0.16 * rippleFade);
+    float rippleFade = 1.0 - smoothstep(30.0, 90.0, fromCamera);
+    float fineFade = 1.0 - smoothstep(16.0, 48.0, fromCamera);
+    float waveFade = smoothstep(55.0, 150.0, fromCamera);
+    vec3 baseNormal = normalize(mix(vec3(-wdx, 1.0, -wdz), vec3(0.0, 1.0, 0.0), waveFade));
+    vec3 normal = normalize(baseNormal + vec3(
+      rippleX * 0.07 * rippleFade + fineX * 0.04 * fineFade,
+      0.0,
+      rippleZ * 0.07 * rippleFade + fineZ * 0.04 * fineFade));
     float facing = max(dot(normal, viewDirection), 0.0);
     float skyMix = pow(1.0 - facing, 3.0) * 0.65;
 
@@ -126,12 +139,13 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec3 color = mix(uDeepColor, uShallowColor, shallowness);
     color = mix(color, uSkyColor, skyMix);
 
-    // Sunlight glinting off the ripples: a wide sheen with short sparkles on top.
+    // Sunlight (or moonlight) glinting off the ripples: a wide sheen with
+    // short sparkles on top, sparkles fading out with distance.
     vec3 reflected = reflect(-uSunDirection, normal);
     float sunFacing = max(dot(reflected, viewDirection), 0.0);
     float sheen = pow(sunFacing, 18.0);
-    float glint = pow(sunFacing, 380.0);
-    color += vec3(1.0, 0.96, 0.85) * (sheen * 0.07 + glint * 0.6);
+    float glint = pow(sunFacing, 240.0);
+    color += uGlintColor * (sheen * 0.06 + glint * (0.12 + 0.5 * rippleFade));
 
     // Foam: a band that breathes in and out along the shore.
     float band = 0.24 + 0.07 * sin(uTime * 1.5 + vWorldPosition.x * 1.1 + vWorldPosition.z * 0.8);
@@ -156,15 +170,33 @@ export class Water {
   /** A flat sheet that carries the sea out to the horizon. */
   readonly outerMesh: Mesh;
   private readonly material: ShaderMaterial;
+  private readonly outerMaterial: ShaderMaterial;
   private readonly geometry: PlaneGeometry;
-  private readonly outerGeometry: ShapeGeometry;
+  private readonly outerGeometry: PlaneGeometry;
   private readonly heightTexture: Texture;
+
+  /** Both sheets share the shader but not the material (inner transparent, outer opaque). */
+  private get allMaterials(): ShaderMaterial[] {
+    return [this.material, this.outerMaterial];
+  }
+
+  /** Recolours sky tint, water bodies and sun glint for a lighting mode. */
+  setLighting(skyColor: Color, glintColor: Color, deepColor?: Color, shallowColor?: Color): void {
+    for (const material of this.allMaterials) {
+      (material.uniforms.uSkyColor!.value as Color).copy(skyColor);
+      (material.uniforms.uGlintColor!.value as Color).copy(glintColor);
+      if (deepColor) (material.uniforms.uDeepColor!.value as Color).copy(deepColor);
+      if (shallowColor) (material.uniforms.uShallowColor!.value as Color).copy(shallowColor);
+    }
+  }
 
   /** RED TIDE cheat: turns the water red. */
   setTint(hex: number): void {
     const c = new Color(hex);
-    this.material.uniforms.uDeepColor!.value.copy(c).multiplyScalar(0.7);
-    this.material.uniforms.uShallowColor!.value.copy(c).lerp(new Color("#ffffff"), 0.25);
+    for (const material of this.allMaterials) {
+      material.uniforms.uDeepColor!.value.copy(c).multiplyScalar(0.7);
+      material.uniforms.uShallowColor!.value.copy(c).lerp(new Color("#ffffff"), 0.25);
+    }
   }
 
   constructor(terrain: Terrain, sunDirection: Vector3, skyColor: Color) {
@@ -194,6 +226,7 @@ export class Water {
           uShallowColor: { value: new Color("#55c0c4") },
           uSkyColor: { value: skyColor },
           uSunDirection: { value: sunDirection },
+          uGlintColor: { value: new Color("#fff2d9") },
         },
       ]),
       transparent: true,
@@ -206,31 +239,23 @@ export class Water {
     this.mesh.position.y = terrain.waterLevel;
     this.mesh.name = "water";
     this.mesh.renderOrder = 2;
+    this.mesh.frustumCulled = false;
 
-    // The outer sheet is a large square with a square hole for the detailed surface.
-    const outer = innerExtent * 12;
-    const shape = new Shape();
-    shape.moveTo(-outer, -outer);
-    shape.lineTo(outer, -outer);
-    shape.lineTo(outer, outer);
-    shape.lineTo(-outer, outer);
-    shape.closePath();
-    const hole = new Path();
-    // Slightly smaller than the detailed sheet so the two overlap and no
-    // hairline gap between their triangles can show.
-    const inner = innerExtent * 0.5 - 2;
-    hole.moveTo(-inner, -inner);
-    hole.lineTo(-inner, inner);
-    hole.lineTo(inner, inner);
-    hole.lineTo(inner, -inner);
-    hole.closePath();
-    shape.holes.push(hole);
-    this.outerGeometry = new ShapeGeometry(shape);
+    // The outer sea is a subdivided opaque plane just under the detailed
+    // sheet, reaching past the horizon (inside the camera's far plane).
+    // Earlier versions used a few enormous triangles (a square frame, then a
+    // ring) whose fills failed to rasterize over the sea floor on some GPUs
+    // when vertices fell behind the camera or past the far plane; a grid of
+    // modest triangles has no such failure and needs no hole or seam.
+    this.outerMaterial = this.material.clone();
+    this.outerMaterial.transparent = false;
+    this.outerMaterial.depthWrite = true;
+    this.outerGeometry = new PlaneGeometry(4600, 4600, 28, 28);
     this.outerGeometry.rotateX(-Math.PI / 2);
-    this.outerMesh = new Mesh(this.outerGeometry, this.material);
-    this.outerMesh.position.y = terrain.waterLevel;
+    this.outerMesh = new Mesh(this.outerGeometry, this.outerMaterial);
+    this.outerMesh.position.y = terrain.waterLevel - 0.35;
     this.outerMesh.name = "water-outer";
-    this.outerMesh.renderOrder = 2;
+    this.outerMesh.frustumCulled = false;
   }
 
   addTo(scene: Scene): void {
@@ -240,13 +265,14 @@ export class Water {
 
   /** Moves the waves forward. Call once per frame. */
   update(timeSeconds: number): void {
-    this.material.uniforms.uTime!.value = timeSeconds;
+    for (const material of this.allMaterials) material.uniforms.uTime!.value = timeSeconds;
   }
 
   dispose(): void {
     this.geometry.dispose();
     this.outerGeometry.dispose();
     this.material.dispose();
+    this.outerMaterial.dispose();
     this.heightTexture.dispose();
   }
 }

@@ -5,6 +5,7 @@
  * Pure data — testable without a browser.
  */
 import { buildingDef } from "../data/buildings";
+import { minorGod } from "../data/gods";
 import { unitDef } from "../data/units";
 import { Unit, World, type GatherTarget } from "./world";
 import type { Terrain, Prop } from "./terrain";
@@ -23,6 +24,8 @@ export interface SaveData {
     team: number;
     isComputer: boolean;
     minorGods: string[];
+    godChoiceAges: string[];
+    technologies: string[];
     powers: string[];
     usedPowers: string[];
     explored: boolean;
@@ -95,6 +98,8 @@ export function serializeWorld(world: World, seed: number): SaveData {
       team: p.team,
       isComputer: p.isComputer,
       minorGods: [...p.minorGods],
+      godChoiceAges: [...p.godChoiceAges],
+      technologies: [...p.technologies],
       powers: [...p.powers],
       usedPowers: [...p.usedPowers],
       explored: p.explored,
@@ -169,6 +174,11 @@ export function deserializeWorld(terrain: Terrain, props: Prop[], data: SaveData
     player.team = saved.team;
     player.isComputer = saved.isComputer;
     player.minorGods.push(...saved.minorGods);
+    // A save made before god choices were tracked has none; fall back to the
+    // gods themselves so an old game does not ask for the same age twice.
+    const ages = saved.godChoiceAges ?? saved.minorGods.map((id) => minorGod(id).age);
+    player.godChoiceAges.push(...(ages as typeof player.godChoiceAges));
+    player.technologies.push(...(saved.technologies ?? []));
     player.powers.push(...saved.powers);
     player.usedPowers.push(...saved.usedPowers);
     player.explored = saved.explored;

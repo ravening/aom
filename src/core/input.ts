@@ -24,6 +24,8 @@ export interface ClickHit {
   screenX: number;
   screenY: number;
   additive: boolean;
+  /** Ctrl held: a right click on the ground becomes an attack-move order. */
+  forceAttackMove?: boolean;
   /** The player's own unit under the point. */
   unit: Unit | null;
   /** Any other unit under the point (enemy or animal), for attack/gather orders. */
@@ -293,7 +295,9 @@ export class Input {
       this.downY = event.clientY;
       this.dragging = false;
     } else if (event.button === 2) {
-      this.handlers.onRightClick(this.hitAt(event.clientX, event.clientY, event.shiftKey));
+      const hit = this.hitAt(event.clientX, event.clientY, event.shiftKey);
+      hit.forceAttackMove = event.ctrlKey || event.metaKey;
+      this.handlers.onRightClick(hit);
     }
   };
 

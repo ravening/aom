@@ -6,8 +6,8 @@ import type { GameSetup, VictoryCondition } from "../data/setup";
 import type { World } from "./world";
 
 export interface VictoryEvent {
-  type: "win" | "wonder-started" | "wonder-done";
-  /** The winning player id for "win". */
+  type: "win" | "wonder-started" | "wonder-done" | "enemy-defeated";
+  /** The winning player id for "win", the beaten player's id for "enemy-defeated". */
   player?: number;
   message: string;
 }
@@ -29,6 +29,8 @@ export class VictoryTracker {
   private readonly settlementHold = new Map<number, number>();
   /** Wonder buildings whose countdown announcement already went out. */
   private readonly wonderAnnounced = new Set<number>();
+  /** Enemy players already reported as beaten. */
+  private readonly defeated = new Set<number>();
   private done = false;
 
   constructor(setup: GameSetup) {
@@ -62,25 +64,28 @@ export class VictoryTracker {
     if (this.done) return [];
     const events: VictoryEvent[] = [];
     const conditions = this.setup.victories;
-    const alive = (id: number): boolean =>
-      world.buildings.some((b) => b.owner === id && b.alive) || world.units.some((u) => u.owner === id && u.alive && u.def.role !== "animal");
 
     if (conditions.includes("conquest")) {
-      for (const player of world.players) {
-        if (player.isComputer || !alive(player.id)) {
-          if (!alive(player.id)) {
-            // A player with nothing left is eliminated; the others may still fight.
-          }
-        }
-      }
-      // Conquest: the human wins when every enemy has no buildings; an enemy wins when the human has none.
       const enemies = world.players.filter((p) => p.id !== 0);
-      const humanOut = !world.buildings.some((b) => b.owner === 0 && b.alive) && !world.units.some((u) => u.owner === 0 && u.alive && u.def.role !== "animal" && u.def.role !== "worker");
-      const allEnemiesOut = enemies.every((p) => !world.buildings.some((b) => b.owner === p.id && b.alive));
+      const buildingsLeft = (id: number): number => world.buildings.filter((b) => b.owner === id && b.alive).length;
+      const unitsLeft = (id: number): number =>
+        world.units.filter((u) => u.owner === id && u.alive && u.def.role !== "animal").length;
+      // Each beaten enemy is called out as it falls, so a match with three
+      // opponents never looks stuck after the one in front of you is razed.
+      for (const enemy of enemies) {
+        if (buildingsLeft(enemy.id) > 0 || unitsLeft(enemy.id) > 0) continue;
+        if (this.defeated.has(enemy.id)) continue;
+        this.defeated.add(enemy.id);
+        events.push({ type: "enemy-defeated", player: enemy.id, message: `${enemy.name} has been defeated.` });
+      }
+      // Conquest: the human wins when no enemy has a building left. An enemy
+      // wins when the human has nothing standing but animals.
+      const humanOut = buildingsLeft(0) === 0 && unitsLeft(0) === 0;
+      const allEnemiesOut = enemies.every((p) => buildingsLeft(p.id) === 0);
       if (enemies.length > 0 && allEnemiesOut) {
         events.push({ type: "win", player: 0, message: "Every enemy has been destroyed. Conquest!" });
-      } else if (humanOut && enemies.some((p) => world.buildings.some((b) => b.owner === p.id && b.alive))) {
-        events.push({ type: "win", player: enemies.find((p) => world.buildings.some((b) => b.owner === p.id && b.alive))!.id, message: "Your last building has fallen." });
+      } else if (humanOut && enemies.some((p) => buildingsLeft(p.id) > 0)) {
+        events.push({ type: "win", player: enemies.find((p) => buildingsLeft(p.id) > 0)!.id, message: "Your last building has fallen." });
       }
     }
 
@@ -136,6 +141,23 @@ export class VictoryTracker {
     }
     return events;
   }
+}
+
+/**
+ * One live line about how the conquest is going: how many enemy buildings and
+ * soldiers still stand. Without it a match where the last enemy house is out of
+ * sight looks like the game refuses to end.
+ */
+export function remainingEnemies(world: World): string {
+  const parts: string[] = [];
+  for (const player of world.players) {
+    if (player.id === 0) continue;
+    const buildings = world.buildings.filter((b) => b.owner === player.id && b.alive).length;
+    const units = world.units.filter((u) => u.owner === player.id && u.alive && u.def.role !== "animal").length;
+    if (buildings === 0 && units === 0) parts.push(`${player.name}: defeated`);
+    else parts.push(`${player.name}: ${buildings} building${buildings === 1 ? "" : "s"}, ${units} unit${units === 1 ? "" : "s"}`);
+  }
+  return parts.length === 0 ? "" : `Enemies left — ${parts.join("; ")}.`;
 }
 
 /** The score used by the time-limit victory and the score screen. */

@@ -21,6 +21,12 @@ export interface CampaignUi {
   hideBriefing(): void;
   showLine(speaker: string, text: string, onNext: () => void): void;
   hideDialogue(): void;
+  /** Plays closing cutscene lines: typed out, auto-advancing, then onDone. */
+  showCutsceneLines(lines: readonly { speaker: string; text: string }[], onDone: () => void): void;
+  /** Slides the cinematic letterbox bars in or out. */
+  setCutscene(active: boolean): void;
+  /** Updates the persistent in-game objectives panel (empty hides it). */
+  setObjectives(lines: readonly string[]): void;
   showMissionEnd(won: boolean, mission: Mission, hasNext: boolean): void;
   hideMissionEnd(): void;
   hideAll(): void;
@@ -43,6 +49,10 @@ export function createCampaignUi(): CampaignUi {
   const dialogueSpeaker = document.getElementById("dialogue-speaker")!;
   const dialogueText = document.getElementById("dialogue-text")!;
   const dialogueNext = document.getElementById("btn-dialogue-next") as HTMLButtonElement;
+  const letterboxTop = document.getElementById("letterbox-top");
+  const letterboxBottom = document.getElementById("letterbox-bottom");
+  const objectivesPanel = document.getElementById("campaign-objectives");
+  const objectivesList = document.getElementById("campaign-objectives-list");
 
   const endScreen = document.getElementById("mission-end-screen")!;
   const endTitle = document.getElementById("mission-end-title")!;
@@ -53,6 +63,73 @@ export function createCampaignUi(): CampaignUi {
 
   let briefingIndex = -1;
   let nextLine: (() => void) | null = null;
+  // Typewriter state for the line currently in the dialogue box.
+  let typingTimer: ReturnType<typeof setInterval> | null = null;
+  let autoTimer: ReturnType<typeof setTimeout> | null = null;
+  let typingDone = true;
+  let currentLineText = "";
+  let currentAutoAdvance = false;
+
+  function clearLineTimers(): void {
+    if (typingTimer !== null) {
+      clearInterval(typingTimer);
+      typingTimer = null;
+    }
+    if (autoTimer !== null) {
+      clearTimeout(autoTimer);
+      autoTimer = null;
+    }
+  }
+
+  /** Finishes the typewriter instantly (a click during typing completes the line). */
+  function completeLineNow(): void {
+    if (typingTimer !== null) {
+      clearInterval(typingTimer);
+      typingTimer = null;
+    }
+    dialogueText.textContent = currentLineText;
+    typingDone = true;
+    scheduleAutoAdvance();
+  }
+
+  /** Cutscene lines move on by themselves; briefing lines wait for the click. */
+  function scheduleAutoAdvance(): void {
+    if (!currentAutoAdvance || autoTimer !== null) return;
+    autoTimer = setTimeout(() => {
+      autoTimer = null;
+      advanceLine();
+    }, 1500);
+  }
+
+  function advanceLine(): void {
+    clearLineTimers();
+    const fn = nextLine;
+    nextLine = null;
+    fn?.();
+  }
+
+  /** Shows one line with a typewriter reveal; onAdvance fires on click/auto. */
+  function playLine(speaker: string, text: string, autoAdvance: boolean, onAdvance: () => void): void {
+    clearLineTimers();
+    nextLine = onAdvance;
+    currentLineText = text;
+    currentAutoAdvance = autoAdvance;
+    dialogueSpeaker.textContent = speaker;
+    dialogueText.textContent = "";
+    show(dialogueBox);
+    dialogueNext.focus();
+    typingDone = text.length === 0;
+    if (typingDone) {
+      scheduleAutoAdvance();
+      return;
+    }
+    let shown = 0;
+    typingTimer = setInterval(() => {
+      shown += 1;
+      dialogueText.textContent = text.slice(0, shown);
+      if (shown >= text.length) completeLineNow();
+    }, 18);
+  }
 
   function show(el: HTMLElement): void {
     el.classList.remove("hidden");
@@ -70,9 +147,11 @@ export function createCampaignUi(): CampaignUi {
     result.showSelect(currentProgress);
   });
   dialogueNext.addEventListener("click", () => {
-    const fn = nextLine;
-    nextLine = null;
-    fn?.();
+    if (!typingDone) {
+      completeLineNow();
+      return;
+    }
+    advanceLine();
   });
   endNext.addEventListener("click", () => result.onNextMission?.());
   endRetry.addEventListener("click", () => result.onRetry?.());
@@ -151,19 +230,51 @@ export function createCampaignUi(): CampaignUi {
     },
 
     showLine(speaker, text, onNext) {
-      nextLine = onNext;
-      dialogueSpeaker.textContent = speaker;
-      dialogueText.textContent = text;
-      show(dialogueBox);
-      dialogueNext.focus();
+      playLine(speaker, text, false, onNext);
     },
 
     hideDialogue() {
+      clearLineTimers();
       nextLine = null;
       hide(dialogueBox);
     },
 
+    showCutsceneLines(lines, onDone) {
+      let index = 0;
+      const step = (): void => {
+        if (index >= lines.length) {
+          clearLineTimers();
+          hide(dialogueBox);
+          onDone();
+          return;
+        }
+        const line = lines[index++]!;
+        playLine(line.speaker, line.text, true, step);
+      };
+      step();
+    },
+
+    setCutscene(active) {
+      for (const bar of [letterboxTop, letterboxBottom]) {
+        if (!bar) continue;
+        bar.classList.toggle("on", active);
+        bar.classList.toggle("hidden", !active);
+      }
+    },
+
+    setObjectives(lines) {
+      if (!objectivesPanel || !objectivesList) return;
+      objectivesList.textContent = "";
+      for (const line of lines) {
+        const li = document.createElement("li");
+        li.textContent = line;
+        objectivesList.appendChild(li);
+      }
+      objectivesPanel.classList.toggle("hidden", lines.length === 0);
+    },
+
     showMissionEnd(won, mission, hasNext) {
+      clearLineTimers();
       endTitle.textContent = won ? "Mission complete" : "Mission failed";
       endMessage.textContent = won
         ? `"${mission.title}" is won. ${hasNext ? "The story continues." : "The campaign is complete — congratulations!"}`
@@ -178,10 +289,13 @@ export function createCampaignUi(): CampaignUi {
     },
 
     hideAll() {
+      clearLineTimers();
       hide(selectScreen);
       hide(briefingScreen);
       hide(dialogueBox);
       hide(endScreen);
+      result.setCutscene(false);
+      result.setObjectives([]);
       nextLine = null;
     },
   };

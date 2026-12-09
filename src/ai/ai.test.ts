@@ -44,6 +44,18 @@ describe("computer opponent", () => {
     expect(idleWorkers.length).toBeLessThanOrEqual(1);
   });
 
+  it("researches its technologies instead of leaving them on the shelf", () => {
+    const world = makeMatch();
+    const ai = new ComputerPlayer(1, "hard");
+    // Money is never the problem in this check; the point is that it spends some
+    // of it on research and not only on soldiers.
+    world.player(1).resources.food = 4000;
+    world.player(1).resources.wood = 4000;
+    world.player(1).resources.gold = 4000;
+    runWithAI(world, ai, 120);
+    expect(world.player(1).technologies.length).toBeGreaterThan(0);
+  });
+
   it("trains more villagers at its town center", () => {
     const world = makeMatch();
     world.player(1).resources.food = 1000;

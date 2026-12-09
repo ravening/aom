@@ -10,9 +10,12 @@ import {
   Mesh,
   MeshBasicMaterial,
   Object3D,
+  Quaternion,
   RingGeometry,
   Scene,
+  Vector3,
 } from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { heightAt, type Terrain } from "../sim/terrain";
 import type { PowerEvent } from "../sim/world";
 
@@ -29,6 +32,9 @@ interface Effect {
 
 const BOLT_LIFE = 0.35;
 const RING_LIFE = 1.2;
+/** Segments in one lightning bolt. */
+const BOLT_SEGMENTS = 6;
+const UP = new Vector3(0, 1, 0);
 
 const RING_COLORS: Record<string, string> = {
   heal: "#7dff9a",
@@ -39,6 +45,11 @@ const RING_COLORS: Record<string, string> = {
   relic: "#ffe98a",
   teleport: "#8ad8ff",
   "age-up": "#ffd87a",
+  // Myth unit special attacks.
+  charge: "#ffd2a0",
+  throw: "#ffb070",
+  petrify: "#b9c2cc",
+  stun: "#e0c6ff",
   storm: "#fff6c9",
   wonder: "#ffe98a",
   "wonder-done": "#fff6c9",
@@ -55,11 +66,11 @@ export class EffectsView {
     this.terrain = terrain;
     this.root.name = "effects";
 
-    // Lightning bolts: a jagged stack of glowing segments.
-    const boltGeometry = new CylinderGeometry(0.09, 0.16, 1, 5);
-    for (let i = 0; i < 24; i++) {
+    // Lightning bolts: one mesh each, its geometry rebuilt as a jagged
+    // multi-segment bolt (with a side branch) when it strikes.
+    for (let i = 0; i < 26; i++) {
       const mesh = new Mesh(
-        boltGeometry,
+        new CylinderGeometry(0.09, 0.16, 1, 5),
         new MeshBasicMaterial({ color: new Color("#fff6c9"), transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false }),
       );
       mesh.visible = false;
@@ -94,11 +105,13 @@ export class EffectsView {
         bolt.visible = true;
         const material = bolt.material as MeshBasicMaterial;
         material.opacity = 1;
+        material.color.set(event.kind === "storm" ? "#eaf2ff" : "#fff6c9");
         const y = heightAt(this.terrain, event.x, event.z);
-        // A bolt from the sky: tall, slightly tilted.
-        bolt.position.set(event.x, y + 14, event.z);
-        bolt.scale.set(1, 28, 1);
-        bolt.rotation.z = 0.08;
+        bolt.geometry.dispose();
+        bolt.geometry = this.buildBoltGeometry();
+        bolt.position.set(event.x, y, event.z);
+        bolt.rotation.set(0, 0, 0);
+        bolt.scale.set(1, 1, 1);
       }
     }
     if (event.radius > 0 || !boltKinds.has(event.kind)) {
@@ -113,6 +126,55 @@ export class EffectsView {
       }
     }
     this.effects.push({ kind: event.kind, x: event.x, z: event.z, radius: event.radius, born: timeSeconds, life, bolt, ring });
+  }
+
+  /**
+   * Builds a jagged bolt in local space: from high above the strike point down
+   * to it, kinked sideways as it falls, with one shorter fork part-way down.
+   * Regenerated per strike (god powers are rare events, not per-frame work).
+   */
+  private buildBoltGeometry() {
+    const from = new Vector3((Math.random() - 0.5) * 3, 17, (Math.random() - 0.5) * 3);
+    const to = new Vector3(0, 0.3, 0);
+    const points: Vector3[] = [];
+    for (let i = 0; i <= BOLT_SEGMENTS; i++) {
+      const t = i / BOLT_SEGMENTS;
+      const point = from.clone().lerp(to, t);
+      if (i > 0 && i < BOLT_SEGMENTS) {
+        const kink = Math.sin(t * Math.PI) * 1.25;
+        point.x += (Math.random() - 0.5) * kink;
+        point.z += (Math.random() - 0.5) * kink;
+      }
+      points.push(point);
+    }
+    const parts: CylinderGeometry[] = [];
+    const direction = new Vector3();
+    const midpoint = new Vector3();
+    const quaternion = new Quaternion();
+    const addSegment = (a: Vector3, b: Vector3, thickness: number) => {
+      direction.subVectors(b, a);
+      const length = direction.length();
+      if (length === 0) return;
+      midpoint.addVectors(a, b).multiplyScalar(0.5);
+      quaternion.setFromUnitVectors(UP, direction.normalize());
+      const segment = new CylinderGeometry(0.045 * thickness, 0.11 * thickness, 1, 5, 1, true);
+      segment.scale(1, length, 1);
+      segment.applyQuaternion(quaternion);
+      segment.translate(midpoint.x, midpoint.y, midpoint.z);
+      parts.push(segment);
+    };
+    for (let i = 0; i < points.length - 1; i++) {
+      addSegment(points[i]!, points[i + 1]!, 1.35 - i * 0.12);
+    }
+    // One fork branching off the middle of the bolt.
+    const forkStart = points[3]!;
+    const forkMid = forkStart.clone().add(new Vector3((Math.random() - 0.5) * 3.4, -2.2, (Math.random() - 0.5) * 3.4));
+    const forkEnd = forkMid.clone().add(new Vector3((Math.random() - 0.5) * 2.4, -2.4, (Math.random() - 0.5) * 2.4));
+    addSegment(forkStart, forkMid, 0.55);
+    addSegment(forkMid, forkEnd, 0.4);
+    const merged = mergeGeometries(parts, false);
+    for (const part of parts) part.dispose();
+    return merged ?? new CylinderGeometry(0.09, 0.16, 1, 5);
   }
 
   /** Advances all active effects; they grow and fade out. */
@@ -130,7 +192,8 @@ export class EffectsView {
       if (effect.bolt) (effect.bolt.material as MeshBasicMaterial).opacity = 1 - t;
       if (effect.ring) {
         (effect.ring.material as MeshBasicMaterial).opacity = 0.9 * (1 - t);
-        effect.ring.scale.setScalar(Math.max(0.5, effect.radius * (0.4 + t * 1.6)));
+        // Grows from a third of its true radius out to exactly that radius.
+        effect.ring.scale.setScalar(Math.max(0.5, effect.radius * (0.35 + t * 0.65)));
       }
     }
   }

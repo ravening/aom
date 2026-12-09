@@ -36,7 +36,12 @@ export class Minimap {
     };
     canvas.addEventListener("pointerdown", (event) => {
       down = true;
-      canvas.setPointerCapture(event.pointerId);
+      // Capture failure (no active pointer for this id) must not eat the jump.
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch {
+        /* camera jump below still applies */
+      }
       const p = toWorld(event);
       this.onJump?.(p.x, p.z);
     });

@@ -33,6 +33,8 @@ const MAX_BUILDINGS_TOTAL = 800;
 interface BuildingSlot {
   building: Building;
   index: number;
+  /** When the building was razed (performance.now()/1000), or 0 while it stands. */
+  diedAt: number;
 }
 
 export class BuildingsView {
@@ -43,6 +45,11 @@ export class BuildingsView {
   private readonly accentMeshes = new Map<string, InstancedMesh>();
   private readonly slots = new Map<number, BuildingSlot>();
   private readonly freeSlots = new Map<string, number[]>();
+  /** Model heights by building def id, so bars float over each roof. */
+  private readonly modelHeights = new Map<string, number>();
+  private readonly selectedIds = new Set<number>();
+  /** True while the ghost still shows its initial placeholder planes. */
+  private ghostOwnsGeometry = true;
   private readonly ringMesh: InstancedMesh;
   private readonly barMesh: InstancedMesh;
   private readonly barBackMesh: InstancedMesh;
@@ -68,6 +75,8 @@ export class BuildingsView {
     for (const def of allBuildingDefs()) {
       const model = this.models[def.model];
       if (!model) continue;
+      model.body.computeBoundingBox();
+      this.modelHeights.set(def.id, model.body.boundingBox!.max.y - model.body.boundingBox!.min.y);
       const body = new InstancedMesh(model.body, bodyMaterial, MAX_BUILDINGS_PER_MODEL);
       body.name = `building-${def.id}-body`;
       body.castShadow = true;
@@ -148,8 +157,14 @@ export class BuildingsView {
   showGhost(modelName: string, x: number, z: number, ok: boolean): void {
     const model = this.models[modelName];
     if (!model) return;
-    this.ghost.geometry.dispose();
-    this.ghostAccent.geometry.dispose();
+    // The ghost borrows the shared model geometry — disposing it here (as this
+    // used to) frees the very buffers the instanced buildings are drawn from.
+    // Only the initial placeholder planes are ours to dispose, once.
+    if (this.ghostOwnsGeometry) {
+      this.ghost.geometry.dispose();
+      this.ghostAccent.geometry.dispose();
+      this.ghostOwnsGeometry = false;
+    }
     this.ghost.geometry = model.body;
     this.ghostAccent.geometry = model.accent;
     (this.ghost.material as MeshLambertMaterial).color.set(ok ? "#7dff6a" : "#ff5a4a");
@@ -166,9 +181,13 @@ export class BuildingsView {
     this.ghostAccent.visible = false;
   }
 
+  /** How long a razed building takes to collapse into its foundations. */
+  private static readonly COLLAPSE_SECONDS = 0.9;
+
   /** Refreshes instance slots, matrices, hit-point bars and rings. Bars face the camera yaw. */
   update(cameraYaw: number): void {
     const terrain = this.world.terrain;
+    const now = performance.now() / 1000;
 
     for (const building of this.world.buildings) {
       if (!this.slots.has(building.id)) {
@@ -177,20 +196,39 @@ export class BuildingsView {
         const accent = this.accentMeshes.get(building.def.id);
         if (!free || free.length === 0 || !body || !accent) continue;
         const index = free.pop()!;
-        this.slots.set(building.id, { building, index });
+        this.slots.set(building.id, { building, index, diedAt: building.alive ? 0 : now });
         body.count = Math.max(body.count, index + 1);
         accent.count = Math.max(accent.count, index + 1);
       }
     }
 
     let barIndex = 0;
-    for (const { building, index } of this.slots.values()) {
+    // The bar's local +X in world space for this yaw (see the fill offset below).
+    const rightX = Math.cos(cameraYaw);
+    const rightZ = -Math.sin(cameraYaw);
+    for (const [id, slot] of this.slots) {
+      const { building, index } = slot;
       const y = heightAt(terrain, building.x, building.z);
       const rise = building.complete ? 1 : Math.max(0.18, building.progress);
-      const aliveScale = building.alive ? 1 : 0.001; // razed buildings sink away
-      this.position.set(building.x, y, building.z);
+      // A razed building collapses over a moment, then its slot is freed for a
+      // future building instead of leaking (and vanishing buildings forever).
+      let collapse = 1;
+      if (!building.alive) {
+        if (slot.diedAt === 0) slot.diedAt = now;
+        const t = (now - slot.diedAt) / BuildingsView.COLLAPSE_SECONDS;
+        if (t >= 1) {
+          this.freeSlots.get(building.def.id)?.push(index);
+          this.slots.delete(id);
+          this.matrix.makeScale(0.001, 0.001, 0.001);
+          this.bodyMeshes.get(building.def.id)?.setMatrixAt(index, this.matrix);
+          this.accentMeshes.get(building.def.id)?.setMatrixAt(index, this.matrix);
+          continue;
+        }
+        collapse = Math.max(0.001, 1 - t);
+      }
+      this.position.set(building.x, y - (building.alive ? 0 : (1 - collapse) * 0.4), building.z);
       this.rotation.identity();
-      this.scale.set(aliveScale, rise * aliveScale, aliveScale);
+      this.scale.set(collapse, rise * collapse, collapse);
       // The building grows from the ground, so its base stays planted.
       this.matrix.compose(this.position, this.rotation, this.scale);
       this.bodyMeshes.get(building.def.id)!.setMatrixAt(index, this.matrix);
@@ -198,9 +236,15 @@ export class BuildingsView {
       const color = PLAYER_COLORS[building.owner % PLAYER_COLORS.length]!;
       this.accentMeshes.get(building.def.id)!.setColorAt(index, color);
 
-      // Hit-point bar above the building, facing the camera.
-      if (building.alive && barIndex < MAX_BUILDINGS_TOTAL) {
-        const barY = y + 4.6 * rise + 1.2;
+      // Hit-point bar above the building — only when damaged, under
+      // construction, or selected, so healthy towns are not littered with
+      // green slabs. The fill anchors along the camera-facing bar's own
+      // left edge (its local +X), not along world X.
+      const showBar =
+        building.alive && (building.hp < building.def.hitPoints || !building.complete || this.selectedIds.has(building.id));
+      if (showBar && barIndex < MAX_BUILDINGS_TOTAL) {
+        const modelHeight = this.modelHeights.get(building.def.id) ?? 4;
+        const barY = y + modelHeight * rise + 0.9;
         const hpFraction = Math.max(0, building.hp / building.def.hitPoints);
         this.rotation.setFromAxisAngle(this.upAxis, cameraYaw);
         this.position.set(building.x, barY, building.z);
@@ -208,9 +252,9 @@ export class BuildingsView {
         this.matrix.compose(this.position, this.rotation, this.scale);
         this.barBackMesh.setMatrixAt(barIndex, this.matrix);
         this.colour.setHSL(0.33 * hpFraction, 0.85, 0.5);
-        // Shrink the front quad to the health fraction, anchored at the left edge.
         this.scale.set(Math.max(0.02, hpFraction), 1, 1);
-        this.position.set(building.x - 1.2 * (1 - hpFraction), barY, building.z);
+        const inset = 1.2 * (1 - hpFraction);
+        this.position.set(building.x - rightX * inset, barY, building.z - rightZ * inset);
         this.matrix.compose(this.position, this.rotation, this.scale);
         this.barMesh.setMatrixAt(barIndex, this.matrix);
         this.barMesh.setColorAt(barIndex, this.colour);
@@ -232,6 +276,8 @@ export class BuildingsView {
 
   /** Draws one ring under each selected building. */
   setSelected(selected: readonly Building[]): void {
+    this.selectedIds.clear();
+    for (const building of selected) this.selectedIds.add(building.id);
     const count = Math.min(selected.length, 32);
     this.ringMesh.count = count;
     const terrain = this.world.terrain;
@@ -254,7 +300,7 @@ export class BuildingsView {
     this.ringMesh.dispose();
     this.barMesh.dispose();
     this.barBackMesh.dispose();
-    this.ghost.geometry.dispose();
+    if (this.ghostOwnsGeometry) this.ghost.geometry.dispose(); // else a shared model, disposed below
     (this.ghost.material as MeshLambertMaterial).dispose();
     (this.ghostAccent.material as MeshLambertMaterial).dispose();
     for (const model of Object.values(this.models)) {

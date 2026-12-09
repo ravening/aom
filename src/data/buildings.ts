@@ -59,8 +59,10 @@ const BUILDING_DEFS: readonly BuildingDef[] = [
   {
     id: "greek-town-center",
     name: "Town Center",
-    cost: {},
-    buildTime: 0,
+    // A starting Town Center is placed directly and never charged for; this
+    // price is what a player pays to rebuild one on a free settlement spot.
+    cost: { wood: 350, gold: 250 },
+    buildTime: 45,
     hitPoints: 4000,
     radius: 3.4,
     roles: ["dropOff", "production", "population", "settlement"],
@@ -149,7 +151,20 @@ const BUILDING_DEFS: readonly BuildingDef[] = [
     buildTime: 16,
     hitPoints: 600,
     radius: 1.7,
-    roles: ["military"],
+    roles: ["military", "production", "technology"],
+    // Myth units come from the temple. Each one needs the minor god that owns
+    // it, so the list fills in as the ages are chosen.
+    trains: [
+      "minotaur",
+      "centaur",
+      "cyclops",
+      "manticore",
+      "hydra",
+      "nemean-lion",
+      "medusa",
+      "colossus",
+      "chimera",
+    ],
     armor: { hack: 0, pierce: 0, crush: 8 },
     model: "temple",
   },
@@ -160,8 +175,9 @@ const BUILDING_DEFS: readonly BuildingDef[] = [
     buildTime: 24,
     hitPoints: 2000,
     radius: 2.2,
-    roles: ["production", "military"],
-    trains: ["minotaur", "centaur", "cyclops"],
+    roles: ["production", "military", "technology"],
+    // The fortress trains the Greek heroes, and researches the armory line.
+    trains: ["greek-jason", "greek-ajax", "greek-achilles", "greek-chiron", "greek-perseus", "greek-odysseus", "greek-heracles"],
     armor: { hack: 0, pierce: 0, crush: 12 },
     model: "fortress",
   },

@@ -5,6 +5,7 @@
 import {
   CanvasTexture,
   Color,
+  DynamicDrawUsage,
   Float32BufferAttribute,
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -39,6 +40,7 @@ export class TerrainMesh {
       }
     }
     this.geometry.computeVertexNormals();
+    (positions as Float32BufferAttribute).setUsage(DynamicDrawUsage);
     this.paint(terrain, seed);
 
     const detail = createGroundDetailTexture(seed);
@@ -141,6 +143,19 @@ export class TerrainMesh {
       colours[index * 3 + 2] = colour.b * grain;
     }
     this.geometry.setAttribute("color", new Float32BufferAttribute(colours, 3));
+  }
+
+  /**
+   * Re-reads the height map after the simulation flattened it under a new
+   * building, so the visible ground matches the ground units walk on.
+   */
+  refreshHeights(terrain: Terrain): void {
+    const positions = this.geometry.getAttribute("position");
+    for (let i = 0; i < positions.count; i++) {
+      positions.setY(i, terrain.heights[i]!);
+    }
+    positions.needsUpdate = true;
+    this.geometry.computeVertexNormals();
   }
 
   dispose(): void {

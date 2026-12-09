@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { generateProps, generateTerrain, heightAt, isLand, type Prop, type Terrain } from "./terrain";
 import { flatTerrain, makeProp } from "./testing";
 import { World } from "./world";
+import { allCultures } from "../data/cultures";
 
 const SEED = 4242;
 
@@ -116,5 +117,83 @@ describe("World movement", () => {
     world.spawn("greek-villager", 1, 1, 1);
     const selected = world.unitsInBox(0, -2, 2, -2, 2);
     expect(selected).toEqual([a]);
+  });
+});
+
+describe("World creatures: pets and wildlife", () => {
+  it("a cheat pet stays where it is spawned instead of fleeing its owner", () => {
+    const world = flatWorld();
+    const villager = world.spawn("greek-villager", 0, 0, 0);
+    const bear = world.spawn("laser-bear", 0, 4, 0);
+    const spawnX = bear.x;
+    const spawnZ = bear.z;
+    for (let i = 0; i < 20 * 20; i++) world.tick(1 / 20);
+    // It may be nudged by the crowd, but it must not run off across the map.
+    expect(Math.hypot(bear.x - spawnX, bear.z - spawnZ)).toBeLessThan(4);
+    expect(bear.def.name).toBe("Laser Bear");
+    expect(villager.alive).toBe(true);
+  });
+
+  it("a pet takes orders like any other unit", () => {
+    const world = flatWorld();
+    const bear = world.spawn("laser-bear", 0, 0, 0);
+    expect(world.moveOrder([bear], 12, 0)).toBe(1);
+    for (let i = 0; i < 20 * 10; i++) world.tick(1 / 20);
+    expect(Math.hypot(bear.x - 12, bear.z - 0)).toBeLessThan(1.5);
+  });
+
+  it("wildlife still flees and can be hunted, a pet cannot", () => {
+    const world = flatWorld();
+    const hunter = world.spawn("greek-villager", 0, 0, 0);
+    const deer = world.spawn("deer", 1, 5, 0);
+    const bear = world.spawn("laser-bear", 0, -6, 0);
+    // The deer is food and runs from the villager; the bear is a unit, not a meal.
+    expect(deer.foodAmount).toBeGreaterThan(0);
+    expect(bear.foodAmount).toBe(0);
+    expect(world.gatherNearest([hunter], "food")).toBe(1);
+    expect(hunter.gatherTarget?.kind).toBe("animal");
+    expect((hunter.gatherTarget as { unit: { id: number } }).unit.id).toBe(deer.id);
+  });
+
+  it("a pet fights the owner's enemies with its own attack", () => {
+    const world = flatWorld();
+    const bear = world.spawn("laser-bear", 0, 0, 0);
+    const foe = world.spawn("greek-hoplite", 1, 8, 0);
+    foe.hp = 5000; // outlast the test window
+    for (let i = 0; i < 20 * 10; i++) world.tick(1 / 20);
+    expect(foe.hp).toBeLessThan(5000);
+    expect(bear.alive).toBe(true);
+  });
+});
+
+describe("a razed town can be rebuilt", () => {
+  it("frees the settlement spot when a Town Center is destroyed", () => {
+    const world = new World(flatTerrain(60, 2), []);
+    world.addPlayer();
+    world.addPlayer();
+    // Exactly two settlement spots, so the counting below is unambiguous.
+    world.settlements.length = 0;
+    world.settlements.push({ x: -10, z: 0, usedBy: -1 }, { x: 10, z: 0, usedBy: -1 });
+    const tc = world.placeBuilding("greek-town-center", 0, -10, 0);
+    tc.state = "complete";
+    expect(world.settlements.find((s) => Math.abs(s.x + 10) < 4)!.usedBy).toBe(0);
+    expect(world.freeSettlements()).toHaveLength(1);
+    // Raze it: the spot comes back, so a town can rise there again.
+    tc.hp = 1;
+    world.dealDamage({ damage: 99, type: "crush", range: 0, rate: 0 }, "siege", {}, tc);
+    expect(tc.alive).toBe(false);
+    expect(world.settlements.find((s) => Math.abs(s.x + 10) < 4)!.usedBy).toBe(-1);
+    expect(world.freeSettlements()).toHaveLength(2);
+    // And a new Town Center may actually be placed there.
+    expect(world.canPlace("greek-town-center", -10, 0).ok).toBe(true);
+    const rebuilt = world.placeBuilding("greek-town-center", 0, -10, 0);
+    expect(rebuilt.owner).toBe(0);
+    expect(world.freeSettlements()).toHaveLength(1);
+  });
+
+  it("offers the Town Center in every culture's build menu", () => {
+    for (const cult of allCultures()) {
+      expect(cult.buildMenu, cult.id).toContain(cult.townCenter);
+    }
   });
 });

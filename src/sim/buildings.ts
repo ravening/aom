@@ -9,6 +9,15 @@ import type { PathGrid } from "../path/grid";
 
 export type BuildingState = "constructing" | "complete";
 
+/** A technology being researched at a building. */
+export interface ResearchQueueItem {
+  techId: string;
+  /** Seconds left until it is finished. */
+  remaining: number;
+  /** Seconds it takes in total, so the UI can show the progress. */
+  total: number;
+}
+
 export interface TrainQueueItem {
   unitId: string;
   /** Seconds left until the unit appears. */
@@ -33,6 +42,8 @@ export class Building {
   /** Tick until which Pestilence silences this building. */
   silencedUntil = -1;
   readonly trainQueue: TrainQueueItem[] = [];
+  /** The technology on the research bar, if any. */
+  readonly researchQueue: ResearchQueueItem[] = [];
   /** Where trained units walk to after they appear. */
   rally: { x: number; z: number } | null = null;
   /** Unit ids that re-train automatically when the queue empties. */

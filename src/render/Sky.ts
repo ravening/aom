@@ -70,7 +70,10 @@ const FRAGMENT_SHADER = /* glsl */ `
                        + noise(skyPlane * 4.7 + drift * 0.7) * 0.12;
       float clouds = smoothstep(0.52, 0.78, cloudNoise);
       clouds *= smoothstep(0.02, 0.16, height);
-      vec3 cloudColor = mix(vec3(0.82, 0.85, 0.9), vec3(1.0, 0.99, 0.96), sunAmount);
+      // Clouds take the sun's brightness: bright by day, dim under the night
+      // palette's dark blue sun instead of glowing white after dark.
+      float sunBrightness = clamp(dot(uSunColor, vec3(0.3333)) * 1.35, 0.18, 1.0);
+      vec3 cloudColor = mix(vec3(0.82, 0.85, 0.9), vec3(1.0, 0.99, 0.96), sunAmount) * sunBrightness;
       color = mix(color, cloudColor, clouds * 0.85);
     }
 

@@ -5,15 +5,16 @@
  * tested without a browser.
  */
 import { buildingDef } from "../data/buildings";
-import { minorGod } from "../data/gods";
+import { godOfMythUnit, minorGod, minorGodChoices } from "../data/gods";
 import type { ActionEntry } from "./replay";
 import { godPower } from "../data/powers";
+import { addEffect, neutralEffect, technology, technologiesFor, type TechEffect } from "../data/technologies";
 import { allUnitDefs, CLASS_TRIANGLE, unitDef, type Attack, type UnitClass, type UnitDef } from "../data/units";
 import { PathGrid, type PathPoint } from "../path/grid";
 import { Building, checkPlacement, type PlacementResult } from "./buildings";
 export { Building } from "./buildings";
 import { Player, type Age, type Resources } from "./player";
-import { heightAt, type Prop, type Terrain } from "./terrain";
+import { heightAt, slopeAt, type Prop, type Terrain } from "./terrain";
 import { Rng } from "./rng";
 
 function heightAtSafe(terrain: Terrain, x: number, z: number): number {
@@ -45,6 +46,8 @@ export interface PowerEvent {
   x: number;
   z: number;
   radius: number;
+  /** The player the event belongs to, for the age-up god choice. */
+  player?: number;
 }
 
 /** One blow that landed, ready for the renderer: where it landed and on what. */
@@ -57,10 +60,17 @@ export interface HitEvent {
   name: string;
   /** True when the blow came from a ranged attack. */
   ranged: boolean;
+  /** The unit that was hit, so the picture can flash it, or -1 for a building. */
+  targetId: number;
+  /** Where the blow came from, so a ranged shot can be drawn as a flying arrow. */
+  fromX: number;
+  fromZ: number;
+  /** How hard the blow was, for the size of the spark. */
+  damage: number;
 }
 
 /** How many hit events are kept; the game empties this list every frame. */
-const MAX_HIT_EVENTS = 64;
+const MAX_HIT_EVENTS = 256;
 
 /** How much a worker carries per trip. */
 const CARRY_AMOUNT = 10;
@@ -115,6 +125,14 @@ export class Unit {
 
   // Combat details.
   stance: Stance = "aggressive";
+  /** Where an attack-move is heading, so the walk resumes after every fight. */
+  attackMoveTo: { x: number; z: number } | null = null;
+  /** Seconds until a myth unit's special attack is ready again. */
+  abilityCooldown = 0;
+  /** Tick until which the unit cannot move or fight (petrified or stunned). */
+  heldUntil = 0;
+  /** True while the unit stands turned to stone, so the picture can grey it out. */
+  petrified = false;
   attackTarget: Unit | Building | null = null;
   attackCooldown = 0;
   /** Re-path timer while chasing a target. */
@@ -148,7 +166,7 @@ export class Unit {
     this.prevZ = z;
     this.heading = 0;
     this.hp = this.def.hitPoints;
-    if (this.def.role === "animal") this.foodAmount = DEER_FOOD;
+    if (this.def.wild) this.foodAmount = DEER_FOOD;
   }
 
   get radius(): number {
@@ -334,6 +352,52 @@ export class World {
         }
       }
     }
+    this.placeGoldNearSettlements();
+  }
+
+  /**
+   * Every town spot gets a gold mine within a short walk. The scattered mines
+   * alone left some bases half a map from the nearest gold, and a town that
+   * cannot mine cannot reach the Classical Age.
+   */
+  private placeGoldNearSettlements(): void {
+    const rng = new Rng(0x901d);
+    /** How close to a town a mine has to be for its workers to use it. */
+    const walk = 26;
+    for (const settlement of this.settlements) {
+      const hasMine = this.props.some(
+        (p) => p.kind === "gold" && Math.hypot(p.x - settlement.x, p.z - settlement.z) <= walk,
+      );
+      if (hasMine) continue;
+      const spot = this.findGoldSpot(settlement.x, settlement.z, rng);
+      if (!spot) continue;
+      this.props.push(spot);
+      this.grid.blockCircle(spot.x, spot.z, 2.2);
+    }
+  }
+
+  /** A free, dry, gentle patch of ground for a gold mine, or null when the spot is too cramped. */
+  private findGoldSpot(x: number, z: number, rng: Rng): Prop | null {
+    const gold = this.props.filter((p) => p.kind === "gold");
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const angle = rng.range(0, Math.PI * 2);
+      const distance = rng.range(8, 20);
+      const px = x + Math.cos(angle) * distance;
+      const pz = z + Math.sin(angle) * distance;
+      if (this.unsuitableForProp(px, pz)) continue;
+      if (this.grid.isBlockedWorld(px, pz)) continue;
+      if (this.props.some((p) => Math.hypot(p.x - px, p.z - pz) < 4)) continue;
+      if (gold.some((p) => Math.hypot(p.x - px, p.z - pz) < 10)) continue;
+      return { kind: "gold", x: px, z: pz, rotation: rng.range(0, Math.PI * 2), scale: 1.1, resource: "gold", amount: 500 };
+    }
+    return null;
+  }
+
+  /** True when the ground at this point is too low, too steep or too near the edge for an object. */
+  private unsuitableForProp(x: number, z: number): boolean {
+    if (heightAt(this.terrain, x, z) < this.terrain.waterLevel + 0.9) return true;
+    if (slopeAt(this.terrain, x, z) > 1.4) return true;
+    return x < this.terrain.minX + 3 || x > this.terrain.maxX - 3 || z < this.terrain.minZ + 3 || z > this.terrain.maxZ - 3;
   }
 
   /** The free settlement spots. */
@@ -392,20 +456,62 @@ export class World {
     let px = x;
     let pz = z;
     const def = unitDef(defId);
-    const blocked = def.role === "ship" ? !this.grid.isSailableWorld(x, z) : this.grid.isBlockedWorld(x, z);
-    if (blocked) {
-      const free =
-        def.role === "ship" ? this.grid.nearestSailable(x, z, 24) : this.grid.nearestFree(x, z, 24);
-      if (free) {
-        const centre = this.grid.cellCentre(free.cx, free.cz);
-        px = centre.x;
-        pz = centre.z;
+    if (def.role === "ship") {
+      if (!this.grid.isSailableWorld(x, z)) {
+        const free = this.grid.nearestSailable(x, z, 24);
+        if (free) {
+          const centre = this.grid.cellCentre(free.cx, free.cz);
+          px = centre.x;
+          pz = centre.z;
+        }
       }
+    } else if (this.grid.isBlockedWorld(x, z) || !this.hasRoomToRoam(x, z)) {
+      // A free cell can still be a sealed pocket beside a grove or a cliff: a
+      // worker placed there could never step out or gather anything. Put it on
+      // the nearest ground it can actually walk from, its own town first.
+      const spot = this.reachableSpawnPoint(owner, x, z);
+      px = spot.x;
+      pz = spot.z;
     }
     const unit = new Unit(defId, owner, px, pz);
+    // Levy Training and the like: units the player trains arrive tougher.
+    const health = this.technologyEffect(owner).unitHitPoints;
+    if (health !== 1) unit.hp = Math.round(unit.hp * health);
     unit.id = this.nextUnitId++;
     this.units.push(unit);
     return unit;
+  }
+
+  /** Smaller walkable areas are sealed pockets: a unit placed there cannot move or work. */
+  private static readonly POCKET_CELLS = 80;
+
+  /** True when the ground at (x, z) is open enough for a unit to live and work on. */
+  private hasRoomToRoam(x: number, z: number): boolean {
+    return this.grid.componentSizeAt(x, z, World.POCKET_CELLS) >= World.POCKET_CELLS;
+  }
+
+  /** The ground a player's units must be able to reach: its town, else the main landmass. */
+  private spawnAnchor(owner: number): { x: number; z: number } | null {
+    const town = this.townCenterOf(owner);
+    if (town) {
+      // The town's own cell is inside its blocked footprint, so aim for the
+      // open land it opens onto: the biggest walkable piece around it.
+      const door = this.grid.componentTouchingRing(town.x, town.z, town.def.radius + 1);
+      if (door) return this.grid.cellCentre(door.cx, door.cz);
+    }
+    const main = this.grid.mainLand;
+    return main ? this.grid.cellCentre(main.cx, main.cz) : null;
+  }
+
+  /** The nearest walkable cell to (x, z) that is joined to the owner's town (or the main land). */
+  private reachableSpawnPoint(owner: number, x: number, z: number): { x: number; z: number } {
+    const anchor = this.spawnAnchor(owner);
+    if (anchor) {
+      const cell = this.grid.nearestConnected(x, z, anchor.x, anchor.z);
+      if (cell) return this.grid.cellCentre(cell.cx, cell.cz);
+    }
+    const free = this.grid.nearestFree(x, z, 24);
+    return free ? this.grid.cellCentre(free.cx, free.cz) : { x, z };
   }
 
   /** True when this unit may not enter the cell at (x, z): land, water or nothing (flying). */
@@ -503,7 +609,7 @@ export class World {
       }
       if (resource === "food") {
         for (const animal of this.units) {
-          if (!animal.alive || animal.def.role !== "animal" || animal.foodAmount <= 0) continue;
+          if (!animal.alive || !animal.def.wild || animal.foodAmount <= 0) continue;
           candidates.push({ target: { kind: "animal", unit: animal }, distance: Math.hypot(animal.x - unit.x, animal.z - unit.z) });
         }
         for (const building of this.buildings) {
@@ -641,6 +747,7 @@ export class World {
           }
         }
         target.garrisoned.length = 0;
+        this.onBuildingLost(target);
         removed++;
       }
     }
@@ -654,11 +761,31 @@ export class World {
     return removed;
   }
 
+  /**
+   * A building that falls gives its ground back. A settlement building also
+   * frees its settlement spot, or the owner could never build a Town Center
+   * there again — which left a player whose town was razed with no way to
+   * rebuild one and a match that could not end.
+   */
+  private onBuildingLost(building: Building): void {
+    building.alive = false;
+    this.grid.unblockCircle(building.x, building.z, building.def.radius + 0.5);
+    if (!building.def.roles.includes("settlement")) return;
+    const spot = this.settlements.find(
+      (s) => Math.hypot(s.x - building.x, s.z - building.z) < building.def.radius + 4,
+    );
+    if (spot) spot.usedBy = -1;
+  }
+
   /** Checks and places a building; the caller has already charged the cost. */
   placeBuilding(defId: string, owner: number, x: number, z: number): Building {
     this.actionLog?.push({ tick: this.tickCount, op: "place", args: [defId, owner, x, z] });
     const building = new Building(defId, owner, x, z);
     building.id = this.nextBuildingId++;
+    // Level the ground under the footprint (docks keep their shoreline), so a
+    // building on a slope sits on a pad instead of floating on one side and
+    // sinking into the hill on the other.
+    if (!building.def.needsShore) this.flattenPad(building);
     this.buildings.push(building);
     // The building's footprint blocks walking.
     this.grid.blockCircle(x, z, building.def.radius * 0.85);
@@ -668,6 +795,69 @@ export class World {
       if (spot) spot.usedBy = owner;
     }
     return building;
+  }
+
+  /**
+   * Flattens the terrain under a building's footprint to the average height
+   * around it, feathering out over a couple of units so the pad meets the
+   * slope. Deterministic in the placement, so replays and saves agree.
+   */
+  private flattenPad(building: Building): void {
+    const terrain = this.terrain;
+    const radius = building.def.radius;
+    // Average height over the footprint (centre plus a ring), sampled before
+    // anything changes.
+    let target = heightAt(terrain, building.x, building.z);
+    let samples = 1;
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2;
+      target += heightAt(terrain, building.x + Math.cos(angle) * radius * 0.8, building.z + Math.sin(angle) * radius * 0.8);
+      samples++;
+    }
+    target /= samples;
+    const cell = terrain.cellSize;
+    // The flat core extends a little past the footprint so the terrain cells
+    // the building actually stands on (vertices up to a cell away) are level,
+    // not just the ones under its centre.
+    const flatRadius = radius + cell * 0.6;
+    const outer = flatRadius + 2.2;
+    const row = terrain.cells + 1;
+    const ix0 = Math.max(0, Math.floor((building.x - outer - terrain.minX) / cell));
+    const ix1 = Math.min(terrain.cells, Math.ceil((building.x + outer - terrain.minX) / cell));
+    const iz0 = Math.max(0, Math.floor((building.z - outer - terrain.minZ) / cell));
+    const iz1 = Math.min(terrain.cells, Math.ceil((building.z + outer - terrain.minZ) / cell));
+    let changed = false;
+    for (let iz = iz0; iz <= iz1; iz++) {
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const wx = terrain.minX + ix * cell;
+        const wz = terrain.minZ + iz * cell;
+        const distance = Math.hypot(wx - building.x, wz - building.z);
+        if (distance >= outer) continue;
+        const index = iz * row + ix;
+        const current = terrain.heights[index]!;
+        let next: number;
+        if (distance <= flatRadius) {
+          next = target;
+        } else {
+          const t = (distance - flatRadius) / (outer - flatRadius);
+          const smooth = t * t * (3 - 2 * t);
+          next = target + (current - target) * smooth;
+        }
+        if (next !== current) {
+          terrain.heights[index] = next;
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return;
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+    for (const h of terrain.heights) {
+      if (h < min) min = h;
+      if (h > max) max = h;
+    }
+    terrain.minHeight = min;
+    terrain.maxHeight = max;
   }
 
   /**
@@ -724,6 +914,9 @@ export class World {
         }
       : cost;
     if (def.minAge && AGES.indexOf(player.age) < AGES.indexOf(def.minAge)) return false;
+    // A myth unit belongs to a minor god: without that god it cannot be trained.
+    const mythGod = godOfMythUnit(unitId);
+    if (mythGod && !player.minorGods.includes(mythGod.id)) return false;
     if (!player.canAfford(scaledCost)) return false;
     // Queued units have been paid for and will take population when they come
     // out, so they count against the cap here: otherwise a queue of villagers
@@ -731,9 +924,112 @@ export class World {
     if (this.popUsed(building.owner) + this.queuedPop(building.owner) >= this.popCap(building.owner)) return false;
     player.spend(scaledCost);
     const baseTime = def.trainTime ?? 10;
-    const time = player.instant ? 0.01 : player.lightning ? baseTime * 0.6 : baseTime;
+    const quicker = this.technologyEffect(building.owner).trainSpeed;
+    const time = player.instant ? 0.01 : player.lightning ? (baseTime * 0.6) / quicker : baseTime / quicker;
     building.trainQueue.push({ unitId, remaining: time, total: time });
     return true;
+  }
+
+  /**
+   * Starts researching a technology at a building. Returns false when the
+   * building is not finished, cannot offer that technology, the player is in
+   * the wrong age, already has it, or cannot pay.
+   */
+  research(building: Building, techId: string): boolean {
+    this.actionLog?.push({ tick: this.tickCount, op: "research", args: [building.id, techId] });
+    if (!building.complete || !building.alive) return false;
+    const tech = technologiesFor(building.def.id).find((t) => t.id === techId);
+    if (!tech) return false;
+    const player = this.player(building.owner);
+    if (player.technologies.includes(techId)) return false;
+    if (AGES.indexOf(player.age) < AGES.indexOf(tech.age)) return false;
+    // The armory and economy lines run in order: no iron before bronze.
+    if (tech.requires?.some((required) => !player.technologies.includes(required))) return false;
+    if (building.researchQueue.some((item) => item.techId === techId)) return false;
+    if (!player.canAfford(tech.cost)) return false;
+    player.spend(tech.cost);
+    const time = player.instant ? 0.01 : tech.time;
+    building.researchQueue.push({ techId, remaining: time, total: time });
+    return true;
+  }
+
+  /** True when the player already has that technology. */
+  hasTechnology(owner: number, techId: string): boolean {
+    return this.player(owner).technologies.includes(techId);
+  }
+
+  /** The combined effect of everything a player has researched. */
+  technologyEffect(owner: number): Required<TechEffect> {
+    const player = this.players[owner];
+    // Units can be spawned for an owner that was never added (tests, scenarios,
+    // neutral animals): no player means no technologies.
+    if (!player) return neutralEffect();
+    let total = neutralEffect();
+    for (const id of player.technologies) total = addEffect(total, technology(id).effect);
+    return total;
+  }
+
+  /** How fast this worker fills its load: technologies on top of the base rate. */
+  private gatherRate(unit: Unit): number {
+    const effect = this.technologyEffect(unit.owner);
+    const byResource =
+      unit.gatherResource === "food"
+        ? effect.gatherFood
+        : unit.gatherResource === "wood"
+          ? effect.gatherWood
+          : unit.gatherResource === "gold"
+            ? effect.gatherGold
+            : 1;
+    return effect.gather * byResource;
+  }
+
+  /** How much a worker of this player carries per trip. */
+  carryAmount(owner: number): number {
+    return Math.round(CARRY_AMOUNT * this.technologyEffect(owner).carryCapacity);
+  }
+
+  /** Finishes research that has run its time and hands the player the effect. */
+  private tickResearch(dt: number): void {
+    for (const building of this.buildings) {
+      if (!building.alive || building.researchQueue.length === 0) continue;
+      if (this.tickCount < (building.silencedUntil ?? 0)) continue;
+      const item = building.researchQueue[0]!;
+      item.remaining -= dt;
+      if (item.remaining > 0) continue;
+      building.researchQueue.shift();
+      const player = this.player(building.owner);
+      if (player.technologies.includes(item.techId)) continue;
+      player.technologies.push(item.techId);
+      this.applyTechnology(building.owner, technology(item.techId).effect);
+    }
+  }
+
+  /** Applies a technology to what already stands on the map. */
+  private applyTechnology(owner: number, effect: TechEffect): void {
+    // Stronger buildings: the owner's finished buildings grow with the tech.
+    if (effect.buildingHitPoints !== undefined && effect.buildingHitPoints !== 1) {
+      for (const building of this.buildings) {
+        if (building.owner !== owner || !building.alive) continue;
+        building.hp = Math.round(building.hp * effect.buildingHitPoints);
+      }
+    }
+  }
+
+  /**
+   * Sends units to a spot with their weapons out: they walk there and fight
+   * anything they meet on the way, instead of walking past it with an empty
+   * stare. This is the order AoM players reach for constantly.
+   */
+  attackMoveOrder(units: readonly Unit[], x: number, z: number): number {
+    this.actionLog?.push({ tick: this.tickCount, op: "attackMove", args: [units.map((u) => u.id), x, z] });
+    const reachable = units.filter((u) => u.alive && u.hp > 0 && u.def.attack && u.garrisonedIn === null);
+    if (reachable.length === 0) return 0;
+    for (const unit of reachable) {
+      unit.attackMoveTo = { x, z };
+      unit.stance = unit.stance === "noAttack" ? "aggressive" : unit.stance;
+    }
+    this.moveOrder(reachable, x, z);
+    return reachable.length;
   }
 
   /** Orders units to attack an enemy unit or building. */
@@ -767,37 +1063,128 @@ export class World {
     attackerCounters: Partial<Record<string, number>> | undefined,
     target: Unit | Building,
     attackerOwner = -1,
+    /** The unit or building that struck, so its victim can hit back and the picture can draw the shot. */
+    attacker: Unit | Building | null = null,
   ): number {
     const targetClass: UnitClass = target instanceof Unit ? target.def.unitClass : "building";
     // A specialist counter replaces the base triangle bonus, so they do not stack.
     const counter = attackerCounters?.[targetClass] ?? CLASS_TRIANGLE[attackerClass]?.[targetClass] ?? 1;
     const triangle = 1;
     let armor = target instanceof Unit ? target.def.armor?.[attack.type] ?? 0 : target.def.armor?.[attack.type] ?? 0;
+    // Bronze Armor and other technologies harden the owner's units.
+    if (target instanceof Unit && target.owner >= 0) armor += this.technologyEffect(target.owner).unitArmor;
     // The Bronze power hardens the owner's units.
     if (target instanceof Unit && target.owner === this.bronzeOwner && this.tickCount < this.bronzeUntil) armor += 8;
     // Eclipse strengthens the eclipse owner's myth units (+50% damage).
     let damage = attack.damage * counter * triangle;
     if (attackerClass === "myth" && attackerOwner === this.eclipseOwner && this.tickCount < this.eclipseUntil) damage *= 1.5;
+    // Bronze Weapons and the like make the owner's units hit harder.
+    if (attackerOwner >= 0) damage *= this.technologyEffect(attackerOwner).unitAttack;
     damage = Math.max(1, Math.round(damage - armor));
     target.hp -= damage;
     this.lastCombatTick = this.tickCount;
     this.damageEvents++;
-    // Record where the blow landed so the picture can show a spark and the
-    // owner can be warned, even when the fight is off screen or on a building.
-    this.hitEvents.push({ x: target.x, z: target.z, owner: target.owner, name: target.def.name, ranged: attack.ranged === true });
+    // Record where the blow landed so the picture can show a spark, an arrow
+    // flying in from the attacker, and a flash on the unit that was hit, and
+    // so the owner can be warned even when the fight is off screen.
+    this.hitEvents.push({
+      x: target.x,
+      z: target.z,
+      owner: target.owner,
+      name: target.def.name,
+      ranged: attack.ranged === true,
+      targetId: target instanceof Unit ? target.id : -1,
+      fromX: attacker ? attacker.x : target.x,
+      fromZ: attacker ? attacker.z : target.z,
+      damage,
+    });
     if (this.hitEvents.length > MAX_HIT_EVENTS) this.hitEvents.splice(0, this.hitEvents.length - MAX_HIT_EVENTS);
+    // A unit that is struck turns on its attacker, even when the shot came from
+    // outside its sight: standing still while being shot is what reads as a bug.
+    if (target instanceof Unit && attacker && target.alive && target.hp > 0) this.retaliate(target, attacker);
     if (target.hp <= 0) {
       target.hp = 0;
       if (target instanceof Unit) {
         target.alive = false;
         target.state = "idle";
         target.path = null;
+        // A corpse keeps neither a stun nor a stone skin.
+        target.heldUntil = 0;
+        target.petrified = false;
       } else {
-        target.alive = false;
-        this.grid.unblockCircle(target.x, target.z, target.def.radius + 0.5);
+        this.onBuildingLost(target);
       }
     }
     return damage;
+  }
+
+  /** True while a unit is petrified or stunned and cannot move or fight. */
+  isHeld(unit: Unit): boolean {
+    return this.tickCount < unit.heldUntil;
+  }
+
+  /**
+   * The special attack of a myth unit, if it has one ready: a Minotaur gores and
+   * throws the man back, a Cyclops hurls him across the field, a Medusa turns him
+   * to stone. Returns how much extra damage it did (0 when nothing happened).
+   */
+  private useAbility(attacker: Unit, target: Unit | Building): number {
+    const ability = attacker.def.ability;
+    if (!ability || attacker.abilityCooldown > 0 || !(target instanceof Unit) || !target.alive) return 0;
+    attacker.abilityCooldown = ability.cooldown;
+    let extra = ability.damage ?? 0;
+    if (ability.kind === "charge" || ability.kind === "throw") {
+      // Hurled away from the attacker, as far as the ground allows.
+      const distance = ability.distance ?? 3;
+      const angle = Math.atan2(target.x - attacker.x, target.z - attacker.z);
+      const toX = attacker.x + Math.sin(angle) * (distance + 1.5);
+      const toZ = attacker.z + Math.cos(angle) * (distance + 1.5);
+      if (!this.movementBlocked(target, toX, toZ)) {
+        target.x = toX;
+        target.z = toZ;
+        target.prevX = toX;
+        target.prevZ = toZ;
+        target.path = null;
+        target.pathIndex = 0;
+      }
+      // A hurled unit lands on its back: it takes a moment to get up.
+      target.heldUntil = Math.max(target.heldUntil, this.tickCount + 20);
+      this.powerEvents.push({ kind: ability.kind === "throw" ? "shockwave" : "charge", x: toX, z: toZ, radius: 2 });
+    } else {
+      // Petrify and stun hold the target where it stands.
+      const hold = Math.round((ability.hold ?? 2) * 20);
+      target.heldUntil = Math.max(target.heldUntil, this.tickCount + hold);
+      target.path = null;
+      target.pathIndex = 0;
+      target.attackTarget = null;
+      target.state = "idle";
+      if (ability.kind === "petrify") target.petrified = true;
+      this.powerEvents.push({ kind: ability.kind, x: target.x, z: target.z, radius: 2 });
+    }
+    return extra;
+  }
+
+  /** True when this unit's attack can ever reach that target (melee cannot hit ships or fliers). */
+  canReach(unit: Unit, target: Unit | Building): boolean {
+    if (!unit.def.attack) return false;
+    if (!(target instanceof Unit)) return true;
+    if (target.def.role === "ship" && unit.def.role !== "ship" && !unit.def.attack.ranged) return false;
+    if (target.def.flying && !unit.def.attack.ranged) return false;
+    return true;
+  }
+
+  /** Turns a struck unit on whoever hurt it, unless its stance forbids fighting back. */
+  private retaliate(target: Unit, attacker: Unit | Building): void {
+    if (target.stance === "noAttack" || !target.alive) return;
+    if (target.attackTarget === attacker) return;
+    if (attacker instanceof Unit && (!attacker.alive || attacker.def.wild)) return;
+    if (!this.canReach(target, attacker)) return;
+    // A worker already on a gather or build order keeps working; it does not
+    // drop its job to charge a soldier across the map.
+    if (target.state === "gather" || target.state === "build") return;
+    target.attackTarget = attacker;
+    target.state = "attack";
+    target.chaseCooldown = 0;
   }
 
   /** The nearest living enemy of an owner within a radius, or null. */
@@ -807,14 +1194,16 @@ export class World {
     let best: Unit | Building | null = null;
     let bestDistance = radius;
     for (const unit of this.units) {
-      if (!unit.alive || unit.owner === owner || unit.def.role === "animal" || unit.garrisonedIn !== null) continue;
+      if (!unit.alive || unit.owner === owner || unit.def.wild || unit.garrisonedIn !== null) continue;
       const distance = Math.hypot(unit.x - x, unit.z - z) - unit.radius;
       if (distance < bestDistance) {
         bestDistance = distance;
         best = unit;
       }
     }
-    if (includeBuildings) {
+    // Soldiers come first: a unit only falls back to tearing down buildings
+    // when there is no enemy soldier, animal or ship left in sight.
+    if (best === null && includeBuildings) {
       for (const building of this.buildings) {
         if (!building.alive || building.owner === owner) continue;
         const distance = Math.hypot(building.x - x, building.z - z) - building.def.radius;
@@ -850,7 +1239,7 @@ export class World {
     for (const building of this.buildings) {
       if (building.owner === owner && building.complete && building.def.popProvided) cap += building.def.popProvided;
     }
-    return cap;
+    return cap + this.technologyEffect(owner).popCap;
   }
 
   /** The nearest finished drop-off building of the player that accepts the resource. */
@@ -932,6 +1321,13 @@ export class World {
 
     for (const unit of this.units) {
       if (!unit.alive || unit.hp <= 0 || unit.garrisonedIn !== null) continue;
+      // Turned to stone or knocked senseless: the unit stands where it is.
+      if (this.isHeld(unit)) {
+        if (unit.petrified && this.tickCount >= unit.heldUntil) unit.petrified = false;
+        unit.path = null;
+        continue;
+      }
+      if (unit.petrified) unit.petrified = false;
       // A unit that has reached its work target works, even when a stray
       // waypoint keeps its path alive: neighbours nudging it must not freeze a
       // builder standing beside its site.
@@ -943,6 +1339,7 @@ export class World {
     this.tickCombat(tickSeconds);
     this.tickTowers(tickSeconds);
     this.tickTraining(tickSeconds);
+    this.tickResearch(tickSeconds);
     this.tickAnimals(tickSeconds);
     this.tickFavor(tickSeconds);
     this.tickAgeAdvance(tickSeconds);
@@ -995,7 +1392,7 @@ export class World {
     for (const building of this.buildings) {
       if (!building.alive || !building.complete) continue;
       if (building.def.id.endsWith("-temple") || building.def.id.endsWith("-monument")) {
-        this.player(building.owner).add("favor", 0.55 * dt);
+        this.player(building.owner).add("favor", 0.55 * dt * this.technologyEffect(building.owner).favor);
       }
     }
     // Prosperity / Dwarven Mine trickle.
@@ -1031,7 +1428,7 @@ export class World {
         player.ageAdvanceRemaining = 0;
         player.age = player.ageAdvanceTarget;
         player.ageAdvanceTarget = null;
-        this.powerEvents.push({ kind: "age-up", x: 0, z: 0, radius: 0 });
+        this.powerEvents.push({ kind: "age-up", x: 0, z: 0, radius: 0, player: player.id });
       }
     }
   }
@@ -1085,7 +1482,31 @@ export class World {
     const god = minorGod(godId);
     if (player.minorGods.includes(godId)) return;
     player.minorGods.push(godId);
+    // Remember that this age's choice is settled, so the offer is not repeated.
+    if (!player.godChoiceAges.includes(god.age)) player.godChoiceAges.push(god.age);
     if (!player.powers.includes(god.power)) player.powers.push(god.power);
+  }
+
+  /**
+   * The oldest age this player reached but never picked a minor god for, if
+   * any. Campaign missions that start in a later age (e.g. Mythic) queue the
+   * earlier choices first, so the player still gets every age's god power
+   * and myth units instead of only the final age's.
+   */
+  pendingGodChoiceAge(playerId: number): Age | null {
+    const player = this.player(playerId);
+    const reached = AGES.indexOf(player.age);
+    for (let i = 1; i <= reached; i++) {
+      const age = AGES[i]!;
+      if (player.godChoiceAges.includes(age)) continue;
+      if (minorGodChoices(player.majorGod, age, player.minorGods).length > 0) return age;
+    }
+    return null;
+  }
+
+  /** True when the player owes a minor-god choice for some age they have reached. */
+  pendingGodChoice(playerId: number): boolean {
+    return this.pendingGodChoiceAge(playerId) !== null;
   }
 
   /** Casts a god power. Returns false if the power is not available. */
@@ -1322,6 +1743,9 @@ export class World {
     for (const unit of this.units) {
       if (!unit.alive || unit.hp <= 0 || !unit.def.attack || unit.garrisonedIn !== null) continue;
       unit.attackCooldown -= dt;
+      unit.abilityCooldown = Math.max(0, unit.abilityCooldown - dt);
+      // A petrified or stunned unit cannot strike back.
+      if (this.isHeld(unit)) continue;
       if (ceasefire) {
         unit.attackTarget = null;
         if (unit.state === "attack") unit.state = "idle";
@@ -1341,37 +1765,42 @@ export class World {
         if (target === null) unit.attackTarget = null;
       }
       if (!target && unit.stance !== "noAttack" && unit.state !== "gather" && unit.state !== "build") {
+        // Aggressive soldiers look as far as they can see; the other stances
+        // only hit what is already at the end of their weapon.
         const sight = unit.stance === "aggressive" ? unit.def.sight : unit.def.attack.range + 0.5;
-        const found = this.nearestEnemy(unit.owner, unit.x, unit.z, sight, false);
-        // Ships and flying units are only engaged by attackers that can reach them.
-        const reachable =
-          found instanceof Unit && (found.def.role === "ship" || found.def.flying)
-            ? unit.def.role === "ship" || !!unit.def.attack.ranged
-            : true;
-        if (found && reachable && unit.stance !== "stand") {
+        // Buildings count: an army standing in a razed enemy town must finish
+        // it off instead of waiting to be clicked at every wall and house.
+        const found = this.nearestEnemy(unit.owner, unit.x, unit.z, sight, true);
+        if (found && this.canReach(unit, found)) {
           target = found;
           unit.attackTarget = found;
+          unit.chaseCooldown = 0;
           if (unit.state !== "attack") unit.state = "attack";
-        } else if (found && unit.stance === "stand") {
-          target = found;
-          unit.attackTarget = found;
         }
       }
       if (!target) {
         if (unit.state === "attack" && unit.stance !== "noAttack") {
-          // No target: hold position.
-          if (unit.state === "attack") unit.state = "idle";
+          // Nothing left to fight: go back to standing still, or carry on to
+          // where the attack-move was heading.
+          unit.state = "idle";
+        }
+        if (unit.attackMoveTo) {
+          const left = Math.hypot(unit.x - unit.attackMoveTo.x, unit.z - unit.attackMoveTo.z);
+          if (left < 2.5) unit.attackMoveTo = null;
+          else if (!unit.moving) this.moveOrder([unit], unit.attackMoveTo.x, unit.attackMoveTo.z);
         }
         continue;
       }
 
-      const tx = target instanceof Unit ? target.x : target.x;
-      const tz = target instanceof Unit ? target.z : target.z;
+      const tx = target.x;
+      const tz = target.z;
       const targetRadius = target instanceof Unit ? target.radius : target.def.radius;
       const distance = Math.hypot(tx - unit.x, tz - unit.z) - targetRadius;
       const range = unit.def.attack.range;
+      // Standing ground: hit what is in reach, never walk after it.
+      const holdPosition = unit.stance === "stand";
 
-      if (distance > range) {
+      if (distance > range && !holdPosition) {
         // Chase the target, re-pathing now and then.
         unit.chaseCooldown -= dt;
         if (!unit.moving || unit.chaseCooldown <= 0) {
@@ -1385,6 +1814,7 @@ export class World {
         }
         continue;
       }
+      if (distance > range) continue;
 
       // In range: face the target and strike when ready.
       unit.heading = Math.atan2(tx - unit.x, tz - unit.z);
@@ -1392,7 +1822,11 @@ export class World {
       unit.pathIndex = 0;
       if (unit.attackCooldown <= 0) {
         unit.attackCooldown = unit.def.attack.rate;
-        this.dealDamage(unit.def.attack, unit.def.unitClass, unit.def.counters, target, unit.owner);
+        // A monster's trick lands with the blow: the gore, the throw, the stone.
+        let attack = unit.def.attack;
+        const extra = this.useAbility(unit, target);
+        if (extra > 0) attack = { ...attack, damage: attack.damage + extra };
+        this.dealDamage(attack, unit.def.unitClass, unit.def.counters, target, unit.owner, unit);
         unit.animPhase += 0.5; // a strike swing
       }
     }
@@ -1401,22 +1835,29 @@ export class World {
   /** Towers and other armed buildings fire at enemies in range (ships yes, flying only when the shot is ranged). */
   private tickTowers(dt: number): void {
     for (const building of this.buildings) {
-      const attack = building.bonusAttack ?? building.def.attack;
-      if (!building.alive || !building.complete || !attack) continue;
+      const baseAttack = building.bonusAttack ?? building.def.attack;
+      if (!building.alive || !building.complete || !baseAttack) continue;
       if (this.tickCount < (building.silencedUntil ?? 0)) continue;
+      // Guard Tower and Ballista Tower make every tower of the owner shoot harder.
+      const effect = this.technologyEffect(building.owner);
+      const attack: Attack = {
+        ...baseAttack,
+        damage: Math.round(baseAttack.damage * effect.towerAttack),
+        range: baseAttack.range + effect.towerRange,
+      };
       building.attackCooldown = (building.attackCooldown ?? 0) - dt;
       if (building.attackCooldown > 0) continue;
       const enemy = this.nearestEnemy(building.owner, building.x, building.z, attack.range + 1, false);
       if (!enemy || !(enemy instanceof Unit)) continue;
       if (enemy.def.flying && attack.type !== "pierce") continue;
       building.attackCooldown = attack.rate;
-      this.dealDamage(attack, "siege", { infantry: 1, archer: 1, cavalry: 1, worker: 1, hero: 0.7, ship: 1 }, enemy);
+      this.dealDamage(attack, "siege", { infantry: 1, archer: 1, cavalry: 1, worker: 1, hero: 0.7, ship: 1 }, enemy, building.owner, building);
     }
   }
 
   /** Moves one unit along its path for one tick. */
   private stepUnit(unit: Unit, dt: number): void {
-    let remaining = unit.def.speed * dt;
+    let remaining = unit.def.speed * this.technologyEffect(unit.owner).unitSpeed * dt;
     let repathed = false;
     while (remaining > 0 && unit.pathIndex < unit.path!.length) {
       const current = unit.path!;
@@ -1561,19 +2002,20 @@ export class World {
         const baseReach = target.kind === "prop" ? (target.prop.kind === "fish" ? 2.4 : 1.8) : target.kind === "building" ? target.building.def.radius + 1.8 : 2.2;
         const reach = Math.max(baseReach, standOff + 0.9);
         if (distance > reach) {
-          // A grove can seal every cell beside a source: work it from where we
-          // stand when it is within a few paces.
-          if (distance > WORK_FROM_HERE) {
-            // Still far: walk to a spot that actually gets closer, or give up
-            // rather than standing beside it forever.
-            const spot = this.reachableSpotNear(unit, tx, tz);
-            if (spot && Math.hypot(spot.x - tx, spot.z - tz) < distance - 0.5) {
-              unit.path = spot.path;
-              unit.pathIndex = 1;
-              return;
-            }
-            // Nowhere closer to walk: work a source of the same kind that can
-            // be reached, instead of standing beside this one forever.
+          // A grove can seal every cell beside a source, so a worker mines a
+          // walled-in deposit from the closest ground it can stand on.
+          const spot = this.reachableSpotNear(unit, tx, tz);
+          const closestGround = spot ? Math.hypot(spot.x - tx, spot.z - tz) : Number.POSITIVE_INFINITY;
+          if (spot && closestGround < distance - 0.5) {
+            // Still a better spot to walk to: go there rather than mining from afar.
+            unit.path = spot.path;
+            unit.pathIndex = 1;
+            return;
+          }
+          // Nowhere closer to walk. Mine from here when this is the best ground
+          // there is; when the source is sealed off entirely, go and find another.
+          const workable = spot ? Math.max(WORK_FROM_HERE, closestGround + 0.9) : WORK_FROM_HERE;
+          if (distance > workable) {
             const resource = unit.gatherResource;
             unit.state = "idle";
             unit.gatherTarget = null;
@@ -1581,7 +2023,7 @@ export class World {
             return;
           }
         }
-        unit.gatherProgress += dt * (this.tickCount < this.rainUntil ? 1.8 : 1);
+        unit.gatherProgress += dt * (this.tickCount < this.rainUntil ? 1.8 : 1) * this.gatherRate(unit);
         if (unit.gatherProgress >= GATHER_TIME) {
           unit.gatherProgress = 0;
           const available = this.amountAt(target);
@@ -1594,7 +2036,7 @@ export class World {
             this.gatherNearest([unit], resource);
             return;
           }
-          unit.carry = Math.min(CARRY_AMOUNT, available);
+          unit.carry = Math.min(this.carryAmount(unit.owner), available);
           this.takeFrom(target, unit.carry);
           unit.gatherPhase = "toDrop";
           if (unit.dropOff) this.sendToDropOff(unit, unit.dropOff);
@@ -1698,7 +2140,8 @@ export class World {
   /** Animals flee from nearby non-animal units, and graze and wander when left alone. */
   private tickAnimals(dt: number): void {
     for (const unit of this.units) {
-      if (!unit.alive || unit.def.role !== "animal") continue;
+      // Pets and other owned creatures stand their ground and take orders.
+      if (!unit.alive || !unit.def.wild) continue;
       unit.fleeCooldown -= dt;
       unit.wanderCooldown -= dt;
       if (unit.moving) continue;

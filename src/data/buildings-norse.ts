@@ -5,7 +5,7 @@ import type { BuildingDef } from "./buildings";
 
 export const NORSE_BUILDINGS: readonly BuildingDef[] = [
   {
-    id: "norse-town-center", name: "Town Center", cost: {}, buildTime: 0, hitPoints: 3600, radius: 3.4,
+    id: "norse-town-center", name: "Town Center", cost: { wood: 300, gold: 200 }, buildTime: 45, hitPoints: 3600, radius: 3.4,
     roles: ["dropOff", "production", "population", "settlement"], popProvided: 15,
     accepts: ["food", "wood", "gold"], trains: ["norse-gatherer", "norse-dwarf", "norse-ox-cart"], garrisonCapacity: 8,
     armor: { hack: 0, pierce: 0, crush: 12 }, model: "norseTownCenter",

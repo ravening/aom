@@ -10,6 +10,7 @@ import { minorGodChoices } from "../data/gods";
 import { godPower } from "../data/powers";
 import { unitDef } from "../data/units";
 import { AGE_COSTS, AGES, type GatherTarget, type Unit, type World } from "../sim/world";
+import { technologiesFor } from "../data/technologies";
 import type { Building } from "../sim/buildings";
 import type { Player, Resources } from "../sim/player";
 
@@ -71,6 +72,15 @@ export class ComputerPlayer {
     const player = world.player(this.playerId);
     const settings = DIFFICULTY_SETTINGS[this.difficulty];
     const cult = culture(player.culture);
+
+    // A new age owes the computer a god: pick one as soon as it arrives, so its
+    // god power and myth units are in play like the human's. (If several ages
+    // are owed at once — a mission starting in a late age — settle them all.)
+    for (let owed = 0; owed < 3 && world.pendingGodChoice(this.playerId); owed++) {
+      const god = this.firstMinorGod(world, player);
+      if (!god) break;
+      world.chooseMinorGod(this.playerId, god);
+    }
 
     // Titan difficulty gets a resource trickle.
     if (settings.resourceBonus > 1) {
@@ -136,6 +146,21 @@ export class ComputerPlayer {
       if (world.popUsed(this.playerId) < world.popCap(this.playerId)) world.train(building, want);
     }
 
+    // Research whatever its buildings offer and it can afford, cheapest first:
+    // an army that never researches falls behind one that does.
+    if (player.resources.food > 150 || player.resources.wood > 150) {
+      const options = world.buildings
+        .filter((b) => b.owner === this.playerId && b.complete && b.alive && b.researchQueue.length === 0)
+        .flatMap((building) => technologiesFor(building.def.id).map((tech) => ({ building, tech })))
+        .filter(({ tech }) => !world.hasTechnology(this.playerId, tech.id))
+        .filter(({ tech }) => AGES.indexOf(player.age) >= AGES.indexOf(tech.age))
+        .filter(({ tech }) => (tech.requires ?? []).every((id) => world.hasTechnology(this.playerId, id)))
+        .filter(({ tech }) => player.canAfford(tech.cost))
+        .sort((a, b) => (a.tech.cost.food ?? 0) + (a.tech.cost.wood ?? 0) + (a.tech.cost.gold ?? 0) - ((b.tech.cost.food ?? 0) + (b.tech.cost.wood ?? 0) + (b.tech.cost.gold ?? 0)));
+      // One at a time, and only when the army is already being paid for.
+      if (options.length > 0) world.research(options[0]!.building, options[0]!.tech.id);
+    }
+
     // Advance age when rich enough.
     if (player.age !== "mythic" && !player.ageAdvanceTarget) {
       const next = AGES[AGES.indexOf(player.age) + 1];
@@ -144,11 +169,7 @@ export class ComputerPlayer {
         const foodNeed = (cost.food ?? 0) * 1.2;
         const goldNeed = (cost.gold ?? 0) * 1.2;
         if (player.resources.food > foodNeed && player.resources.gold > goldNeed && army.length >= 2) {
-          if (world.startAgeAdvance(this.playerId)) {
-            // The AI picks the first offered minor god immediately.
-            const god = this.firstMinorGod(world, player);
-            if (god) world.chooseMinorGod(this.playerId, god);
-          }
+          world.startAgeAdvance(this.playerId);
         }
       }
     }
@@ -373,8 +394,9 @@ export class ComputerPlayer {
     );
   }
 
-  private firstMinorGod(_world: World, player: Player): string | null {
-    const choices = minorGodChoices(player.majorGod, player.age, player.minorGods);
+  private firstMinorGod(world: World, player: Player): string | null {
+    const age = world.pendingGodChoiceAge(this.playerId) ?? player.age;
+    const choices = minorGodChoices(player.majorGod, age, player.minorGods);
     return choices[0]?.id ?? null;
   }
 }

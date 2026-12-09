@@ -37,18 +37,21 @@ function paint(geometry: BufferGeometry, colour: Color): BufferGeometry {
   return geometry;
 }
 
-/** A tuft of grass: a few thin blades leaning apart, coloured from dark to light green. */
+/**
+ * A tuft of grass: a few short, broad blades leaning apart, coloured close to
+ * the ground's own grass. (Tall thin dark cones read as black spikes.)
+ */
 function buildGrassTuft(): BufferGeometry | null {
   const rng = new Rng(0x6a55);
-  const colours = ["#4d7a2e", "#5f8f38", "#6fa043", "#3f6a27"].map((hex) => new Color(hex));
+  const colours = ["#6d9a45", "#7fab52", "#8cb45e", "#5f8a3e"].map((hex) => new Color(hex));
   const parts: BufferGeometry[] = [];
-  for (let i = 0; i < 6; i++) {
-    const height = rng.range(0.3, 0.62);
-    const blade = new ConeGeometry(0.045, height, 3, 1, true);
-    const angle = (i / 6) * Math.PI * 2 + rng.range(-0.3, 0.3);
-    blade.rotateZ(rng.range(0.12, 0.3));
+  for (let i = 0; i < 5; i++) {
+    const height = rng.range(0.2, 0.4);
+    const blade = new ConeGeometry(0.08, height, 4, 1, true);
+    const angle = (i / 5) * Math.PI * 2 + rng.range(-0.3, 0.3);
+    blade.rotateZ(rng.range(0.15, 0.4));
     blade.rotateY(angle);
-    blade.translate(Math.cos(angle) * 0.12, height * 0.45, Math.sin(angle) * 0.12);
+    blade.translate(Math.cos(angle) * 0.1, height * 0.42, Math.sin(angle) * 0.1);
     parts.push(paint(blade, colours[i % colours.length]!));
   }
   return mergeGeometries(parts, false);
@@ -86,7 +89,7 @@ export class GroundCover {
     this.materials.push(grassMaterial);
     const grassGeometry = buildGrassTuft();
     if (grassGeometry) {
-      const count = Math.round(3200 * area);
+      const count = Math.round(1700 * area);
       const grass = new InstancedMesh(grassGeometry, grassMaterial, count);
       grass.name = "grass-tufts";
       grass.receiveShadow = true;
@@ -99,7 +102,7 @@ export class GroundCover {
         if (slopeAt(terrain, x, z) > 1.1) continue;
         position.set(x, y - 0.03, z);
         rotation.setFromAxisAngle(UP, rng.range(0, Math.PI * 2));
-        scale.setScalar(rng.range(0.7, 1.5));
+        scale.setScalar(rng.range(0.6, 1.15));
         matrix.compose(position, rotation, scale);
         grass.setMatrixAt(placed++, matrix);
       }

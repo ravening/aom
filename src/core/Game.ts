@@ -7,10 +7,11 @@ import { Vector3 } from "three";
 import { cheatDef } from "../data/cheats";
 import { buildingDef, type BuildingDef } from "../data/buildings";
 import { culture } from "../data/cultures";
-import { minorGodChoices } from "../data/gods";
+import { godOfMythUnit, minorGod, minorGodChoices } from "../data/gods";
 import { godPower } from "../data/powers";
 import { unitDef } from "../data/units";
-import { objectiveLines, scoreOf, VictoryTracker } from "../sim/victory";
+import { objectiveLines, remainingEnemies, scoreOf, VictoryTracker } from "../sim/victory";
+import { technologiesFor, technology } from "../data/technologies";
 import type { GameSetup } from "../data/setup";
 import type { EffectsView } from "../render/EffectsView";
 import { ComputerPlayer } from "../ai/ai";
@@ -20,6 +21,7 @@ import type { ClickHit, InputHandlers } from "./input";
 import { HotkeyMap } from "./hotkeys";
 import type { BuiltMatch } from "./match";
 import type { CommandButton, Hud } from "../ui/hud";
+import { cursorCss } from "../ui/cursors";
 import type { Minimap } from "../ui/minimap";
 import type { WorldView } from "../render/WorldView";
 import type { UnitsView } from "../render/UnitsView";
@@ -96,6 +98,8 @@ export class Game implements InputHandlers {
   replayMode = false;
 
   private running = false;
+  /** Building count last lifted into the terrain mesh (see frame()). */
+  private knownBuildingCount = -1;
   private frameHandle = 0;
   private lastFrameTime = 0;
   private timeSeconds = 0;
@@ -136,7 +140,9 @@ export class Game implements InputHandlers {
     this.running = true;
     this.lastFrameTime = performance.now();
     this.frameHandle = requestAnimationFrame(this.frame);
-    // A short how-to for the opening minutes.
+    // A short how-to for the opening minutes (the log starts clean each match,
+    // so restarting a game does not stack another copy of the hints).
+    this.hud.clearChat();
     this.hud.addChatMessage("Select a villager and build a Barracks to train soldiers.", "system");
     this.hud.addChatMessage("Select units, then right-click an enemy to attack it.", "system");
   }
@@ -238,7 +244,7 @@ export class Game implements InputHandlers {
       this.cancelPlacement();
       return;
     }
-    const units = this.selectedUnits().filter((u) => u.alive && u.def.role !== "animal" && u.garrisonedIn === null);
+    const units = this.selectedUnits().filter((u) => u.alive && !u.def.wild && u.garrisonedIn === null);
     const buildings = this.selectedBuildings().filter((b) => b.alive);
 
     // Rally point: a production building selected and a right-click on the ground.
@@ -253,6 +259,24 @@ export class Game implements InputHandlers {
       }
     }
     if (units.length === 0) return;
+
+    // A half-built building of ours under the cursor: workers finish it. This
+    // comes before garrisoning, because a Town Center can hold troops *and*
+    // needs building, and a right click on a fresh foundation must build it.
+    const foundation =
+      hit.building && hit.building.owner === 0 && !hit.building.complete
+        ? hit.building
+        : hit.ground
+          ? this.sim.buildingAt(hit.ground.x, hit.ground.z)
+          : null;
+    const ownFoundation = foundation && foundation.owner === 0 && foundation.alive && !foundation.complete ? foundation : null;
+    if (ownFoundation && units.some((u) => u.def.role === "worker")) {
+      if (this.sim.buildOrder(units, ownFoundation) > 0) {
+        this.unitsView.addMarker(ownFoundation.x, ownFoundation.z, this.timeSeconds);
+        this.audio.playAck("move");
+        return;
+      }
+    }
 
     // Garrison into the player's own building or transport ship under the cursor.
     const container = hit.building && hit.building.owner === 0 && hit.building.def.garrisonCapacity !== undefined
@@ -295,11 +319,11 @@ export class Game implements InputHandlers {
     }
     // Hunt an animal under the cursor, whether the pointer is on its feet or its body.
     const animal =
-      hit.otherUnit && hit.otherUnit.alive && hit.otherUnit.def.role === "animal" && hit.otherUnit.garrisonedIn === null
+      hit.otherUnit && hit.otherUnit.alive && hit.otherUnit.def.wild && hit.otherUnit.garrisonedIn === null
         ? hit.otherUnit
         : hit.ground
           ? this.sim.units.find(
-              (u) => u.alive && u.def.role === "animal" && Math.hypot(u.x - hit.ground!.x, u.z - hit.ground!.z) < 3,
+              (u) => u.alive && u.def.wild && Math.hypot(u.x - hit.ground!.x, u.z - hit.ground!.z) < 3,
             ) ?? null
           : null;
     const hunters = units.filter((u) => u.def.role === "worker");
@@ -342,13 +366,15 @@ export class Game implements InputHandlers {
     }
     if (!hit.ground) return;
     const { x, z } = hit.ground;
-
-    // Continue constructing a building under the cursor.
-    const building = this.sim.buildingAt(x, z);
-    if (building && building.owner === 0 && !building.complete && units.some((u) => u.def.role === "worker")) {
-      this.sim.buildOrder(units, building);
-      this.audio.playAck("move");
-      return;
+    // Ctrl + right click sends them there with their weapons out: they fight
+    // whatever they meet on the way and then carry on to the spot.
+    if (hit.forceAttackMove && units.some((u) => u.def.attack)) {
+      if (this.sim.attackMoveOrder(units, x, z) > 0) {
+        this.unitsView.addMarker(x, z, this.timeSeconds, "#ff9a5c");
+        this.hud.addChatMessage("Attack-move: they will fight anything they meet on the way.", "system");
+        this.audio.playAck("move");
+        return;
+      }
     }
     // Otherwise: walk or sail there.
     if (this.sim.moveOrder(units, x, z) > 0) {
@@ -371,7 +397,11 @@ export class Game implements InputHandlers {
     canvas.style.cursor = this.cursorFor(screenX, screenY);
   }
 
-  /** The cursor that tells the player what a click would do at this point. */
+  /**
+   * The cursor that tells the player what a click would do at this point: a
+   * sword over anything that can be attacked, a hammer over a site to carry on
+   * building, a pick over a resource, the plain arrow over empty ground.
+   */
   private cursorFor(screenX: number, screenY: number): string {
     if (!this.inputRef) return "default";
     const hit = this.inputRef.hitAt(screenX, screenY, false);
@@ -379,6 +409,10 @@ export class Game implements InputHandlers {
     const workers = units.filter((u) => u.def.role === "worker");
     const gatherers = units.filter((u) => u.def.role === "worker" || u.def.role === "ship");
     const fighters = units.filter((u) => u.def.attack);
+    // Anything hostile that can actually be hit: a sword, or a crossed sword
+    // when nothing selected can reach it.
+    const attackable = (reachable: boolean): string =>
+      fighters.length > 0 && reachable ? cursorCss("attack") : fighters.length > 0 ? cursorCss("forbidden") : "default";
     // A tree, bush, mine or fish school: workers and fishing ships can work it.
     if (hit.prop) {
       const canWork = hit.prop.kind === "fish" ? gatherers.length > 0 : workers.length > 0;
@@ -387,13 +421,16 @@ export class Game implements InputHandlers {
     if (hit.unit && hit.unit.owner === 0) return "pointer";
     if (hit.building && hit.building.owner === 0) {
       if (hit.building.complete && hit.building.def.id.endsWith("-farm") && workers.length > 0) return "grab";
-      return workers.length > 0 ? "pointer" : "default";
+      if (!hit.building.complete && workers.length > 0) return cursorCss("build");
+      return units.length > 0 ? "pointer" : "default";
     }
     if (hit.otherUnit) {
-      if (hit.otherUnit.def.role === "animal") return workers.length > 0 ? "grab" : fighters.length > 0 ? "crosshair" : "default";
-      return fighters.length > 0 ? "crosshair" : "default";
+      if (hit.otherUnit.def.wild) return workers.length > 0 ? "grab" : fighters.length > 0 ? cursorCss("attack") : "default";
+      // A ship or a flier cannot be reached by a melee unit: show it.
+      const reachable = fighters.some((u) => this.sim.canReach(u, hit.otherUnit!));
+      return attackable(reachable);
     }
-    if (hit.building) return fighters.length > 0 ? "crosshair" : "default";
+    if (hit.building) return attackable(true);
     if (hit.ground && units.length > 0) return "move";
     return "default";
   }
@@ -668,7 +705,7 @@ export class Game implements InputHandlers {
         break;
       case "ENGINEERED GRAIN":
         for (const unit of this.sim.units) {
-          if (unit.alive && unit.def.role === "animal") unit.foodAmount = 200;
+          if (unit.alive && unit.def.wild) unit.foodAmount = 200;
         }
         break;
       case "FEAR THE FORAGE": {
@@ -705,13 +742,26 @@ export class Game implements InputHandlers {
     this.hud.addChatMessage(`${code}: ${cheatDef(code)?.description ?? "done"}`, "system");
   }
 
-  /** Spawns cheat-code units around the player's Town Center. */
+  /** Spawns cheat-code units on the open ground around the player's Town Center. */
   private spawnAtTownCenter(defId: string, owner: number, count: number): void {
     const tc = this.sim.townCenterOf(0);
     if (!tc) return;
+    // Clear of the building itself, so a pet never appears half inside a pillar.
+    const ring = tc.def.radius + 1.8;
     for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2;
-      this.sim.spawn(defId, owner, tc.x + Math.cos(angle) * 4, tc.z + Math.sin(angle) * 4);
+      const base = (i / count) * Math.PI * 2;
+      let spot = { x: tc.x + Math.cos(base) * ring, z: tc.z + Math.sin(base) * ring };
+      // Walk around the town until a spot is on open ground; the spawner snaps
+      // the rest, but a free spot here keeps the pet where the player looks.
+      for (let step = 0; step < 12; step++) {
+        const angle = base + (step / 12) * Math.PI * 2;
+        const x = tc.x + Math.cos(angle) * ring;
+        const z = tc.z + Math.sin(angle) * ring;
+        if (this.sim.grid.isBlockedWorld(x, z)) continue;
+        spot = { x, z };
+        break;
+      }
+      this.sim.spawn(defId, owner, spot.x, spot.z);
     }
   }
 
@@ -753,6 +803,13 @@ export class Game implements InputHandlers {
         lines.push(`Attack ${a.damage} ${a.type}, range ${a.range}`);
       }
       if (s.def.armor) lines.push(`Armour ${s.def.armor.hack}/${s.def.armor.pierce}/${s.def.armor.crush}`);
+      // A monster's trick is worth knowing about before the fight, not after.
+      if (s.def.ability) {
+        const ready = s.abilityCooldown <= 0 ? "ready" : `${Math.ceil(s.abilityCooldown)}s`;
+        lines.push(`${abilityName(s.def.ability)} (${ready})`);
+      }
+      if (s.petrified) lines.push("Turned to stone");
+      else if (this.sim.isHeld(s)) lines.push("Stunned");
       lines.push(s.state === "gather" ? `Gathering ${s.gatherResource} (${s.carry} carried)` : s.state === "build" ? "Building" : s.state);
       return lines;
     }
@@ -765,6 +822,15 @@ export class Game implements InputHandlers {
    * as a unit that is doing nothing.
    */
   private refreshSelectionText(): void {
+    // A selected unit that died must leave the selection, or the panel keeps
+    // showing a corpse and its orders go nowhere.
+    if (this.selection.some((s) => !s.alive)) {
+      const keep = this.selection.filter((s) => s.alive);
+      this.selection.length = 0;
+      this.selection.push(...keep);
+      this.refreshSelection();
+      return;
+    }
     const lines = this.selectionLines(this.selectedUnits(), this.selectedBuildings());
     const key = lines ? lines.join("\n") : "";
     if (key === this.lastSelectionKey) return;
@@ -855,43 +921,127 @@ export class Game implements InputHandlers {
       }
     }
     for (const building of buildings) {
-      if (!building.complete || !building.def.trains) continue;
-      for (const unitId of building.def.trains) {
-        const def = unitDef(unitId);
-        const ageLocked = def.minAge !== undefined && AGES.indexOf(player.age) < AGES.indexOf(def.minAge);
+      // A half-built site offers nothing: its buttons are for what it can do
+      // once the workers have finished.
+      if (!building.complete) continue;
+      if (building.def.trains && building.def.trains.length > 0) {
+        const queued = building.trainQueue.reduce<Record<string, number>>((counts, item) => {
+          counts[item.unitId] = (counts[item.unitId] ?? 0) + 1;
+          return counts;
+        }, {});
+        for (const unitId of building.def.trains) {
+          const def = unitDef(unitId);
+          const cost = def.cost ?? { food: 50 };
+          const ageLocked = def.minAge !== undefined && AGES.indexOf(player.age) < AGES.indexOf(def.minAge);
+          // A myth unit belongs to a minor god; it is listed, but locked, until
+          // that god has been chosen.
+          const god = godOfMythUnit(unitId);
+          const godLocked = god !== null && !player.minorGods.includes(god.id);
+          // Queued units already have population promised to them, so the room
+          // left for another one has to leave those out.
+          const roomForAnother = this.sim.popUsed(0) + this.sim.queuedPop(0) < this.sim.popCap(0);
+          const missing = missingResources(player.resources, cost);
+          // Greyed buttons say what is missing instead of just going dark,
+          // which is what made "train another one" look broken.
+          const sub = ageLocked
+            ? `Needs the ${def.minAge} age`
+            : godLocked
+              ? `Needs ${god!.name}`
+              : !roomForAnother
+                ? "No population left — build a house"
+                : missing !== ""
+                  ? `Need ${missing}`
+                  : formatCost(cost);
+          const count = queued[unitId] ?? 0;
+          buttons.push({
+            id: `train-${unitId}`,
+            label: count > 0 ? `${def.name} ×${count}` : def.name,
+            sub,
+            enabled: !ageLocked && !godLocked && roomForAnother && missing === "",
+            onClick: (shift) => {
+              // Shift-click queues five, the way the original game does.
+              const wanted = shift ? 5 : 1;
+              let trained = 0;
+              for (let i = 0; i < wanted; i++) {
+                if (!this.sim.train(building, unitId)) break;
+                trained++;
+              }
+              if (trained > 0) {
+                this.audio.playAck("select");
+                if (trained > 1) this.hud.addChatMessage(`Queued ${trained} × ${def.name}.`, "system");
+              } else if (ageLocked) {
+                this.hud.addChatMessage(`A ${def.name} needs the ${def.minAge} age.`, "system");
+                this.audio.playAck("error");
+              } else if (godLocked) {
+                this.hud.addChatMessage(`A ${def.name} comes with ${god!.name}: choose them when you advance an age.`, "system");
+                this.audio.playAck("error");
+              } else if (!roomForAnother) {
+                this.hud.addChatMessage("There is no population left. Build a house.", "system");
+                this.audio.playAck("error");
+              } else if (missing !== "") {
+                this.hud.addChatMessage(`A ${def.name} still needs ${missing}.`, "system");
+                this.audio.playAck("error");
+              } else {
+                this.audio.playAck("error");
+              }
+              this.refreshSelection();
+            },
+          });
+        }
+        // Auto-queue toggle for this building.
+        const anyAuto = building.def.trains.some((u) => building.autoQueue.has(u));
         buttons.push({
-          id: `train-${unitId}`,
-          label: unitDefName(unitId),
-          sub: ageLocked ? `Needs the ${def.minAge} age` : formatCost(def.cost ?? { food: 50 }),
-          enabled: !ageLocked && this.sim.popUsed(0) < this.sim.popCap(0) && player.canAfford(def.cost ?? { food: 50 }),
+          id: "auto-queue",
+          label: anyAuto ? "Auto-queue: on" : "Auto-queue",
+          sub: "repeat",
+          enabled: true,
           onClick: () => {
-            if (ageLocked) {
-              this.hud.addChatMessage(`A ${def.name} needs the ${def.minAge} age.`, "system");
-              this.audio.playAck("error");
-              return;
+            for (const unitId of building.def.trains ?? []) {
+              if (anyAuto) building.autoQueue.delete(unitId);
+              else building.autoQueue.add(unitId);
             }
-            if (this.sim.train(building, unitId)) this.audio.playAck("select");
-            else this.audio.playAck("error");
+            this.audio.playAck("select");
             this.refreshSelection();
           },
         });
       }
-      // Auto-queue toggle for this building.
-      const anyAuto = building.def.trains.some((u) => building.autoQueue.has(u));
-      buttons.push({
-        id: "auto-queue",
-        label: anyAuto ? "Auto-queue: on" : "Auto-queue",
-        sub: "repeat",
-        enabled: true,
-        onClick: () => {
-          for (const unitId of building.def.trains ?? []) {
-            if (anyAuto) building.autoQueue.delete(unitId);
-            else building.autoQueue.add(unitId);
-          }
-          this.audio.playAck("select");
-          this.refreshSelection();
-        },
-      });
+      // Technologies this building can research: the tower upgrades, the
+      // barracks armour and weapon lines, the storehouse gathering line.
+      for (const tech of technologiesFor(building.def.id)) {
+        const known = this.sim.hasTechnology(0, tech.id);
+        const researching = building.researchQueue.some((item) => item.techId === tech.id);
+        const ageLocked = AGES.indexOf(player.age) < AGES.indexOf(tech.age);
+        // The armory and economy lines run in order, so a button whose turn has
+        // not come says which technology it is waiting for.
+        const missingFirst = (tech.requires ?? []).find((id) => !this.sim.hasTechnology(0, id));
+        const missing = missingResources(player.resources, tech.cost);
+        const sub = known
+          ? "Researched"
+          : researching
+            ? "Researching…"
+            : ageLocked
+              ? `Needs the ${tech.age} age`
+              : missingFirst !== undefined
+                ? `Needs ${technology(missingFirst).name}`
+                : missing !== ""
+                  ? `Need ${missing}`
+                  : formatCost(tech.cost);
+        buttons.push({
+          id: `tech-${tech.id}`,
+          label: tech.name,
+          sub,
+          enabled: !known && !researching && !ageLocked && missingFirst === undefined && missing === "",
+          onClick: () => {
+            if (this.sim.research(building, tech.id)) {
+              this.audio.playAck("select");
+              this.hud.addChatMessage(`Researching ${tech.name}. ${tech.description}`, "system");
+            } else {
+              this.audio.playAck("error");
+            }
+            this.refreshSelection();
+          },
+        });
+      }
       // Unload button for containers holding units.
       if (building.garrisoned.length > 0) {
         buttons.push({
@@ -951,7 +1101,12 @@ export class Game implements InputHandlers {
   private commandKey(): string {
     const player = this.sim.player(0);
     const resources = player.resources;
-    return `${Math.floor(resources.food)}|${Math.floor(resources.wood)}|${Math.floor(resources.gold)}|${Math.floor(resources.favor)}|${this.sim.popUsed(0)}|${this.sim.popCap(0)}|${player.age}`;
+    const queued = this.selectedBuildings().reduce(
+      (total, building) => total + building.trainQueue.length + building.researchQueue.length,
+      0,
+    );
+    const gods = player.minorGods.length;
+    return `${Math.floor(resources.food)}|${Math.floor(resources.wood)}|${Math.floor(resources.gold)}|${Math.floor(resources.favor)}|${this.sim.popUsed(0)}|${this.sim.popCap(0)}|${player.age}|${queued}|${player.technologies.length}|${gods}`;
   }
 
   /** Last queue line written, so the HUD only changes when the countdown does. */
@@ -976,22 +1131,44 @@ export class Game implements InputHandlers {
     this.hud.setQueueInfo(`Training ${unitDefName(item.unitId)}: ${seconds}s (${training.trainQueue.length} in queue)`, progress);
   }
 
-  /** Opens the minor-god choice for the player's new age. */
+  /**
+   * Opens the minor-god choice for the player's new age. The world waits while
+   * the cards are up, so an age is never reached without its god power — the
+   * choice used to be skippable and the new age then stayed unusable.
+   */
   private openGodChoice(): void {
+    if (this.godChoiceOpen) return;
     const player = this.sim.player(0);
-    const choices = minorGodChoices(player.majorGod, player.age, player.minorGods);
+    // Offer the oldest unchosen age first (a mission starting in the Mythic
+    // age queues Classical, then Heroic, then Mythic — see the sim).
+    const age = this.sim.pendingGodChoiceAge(0) ?? player.age;
+    const choices = minorGodChoices(player.majorGod, age, player.minorGods);
     if (choices.length === 0) return;
+    this.godChoiceOpen = true;
+    this.pausedBeforeGodChoice = this.paused;
+    this.paused = true;
     this.hud.showGodChoice(
-      `The ${player.age} age — choose a minor god`,
+      `The ${age} age — choose a minor god`,
       choices.map((god) => ({ id: god.id, name: god.name, description: god.description, power: godPower(god.power).name })),
       (godId) => {
+        this.godChoiceOpen = false;
+        this.paused = this.pausedBeforeGodChoice;
         this.sim.chooseMinorGod(0, godId);
-        this.hud.addChatMessage(`You chose ${godId[0]!.toUpperCase() + godId.slice(1)}. Their power is ready.`, "system");
+        const god = minorGod(godId);
+        this.hud.addChatMessage(
+          `You chose ${god.name}. ${godPower(god.power).name} is ready — click it in the top bar, then click the world.`,
+          "system",
+        );
         this.renderPowerBar();
+        this.refreshSelection();
         this.audio.playPower("age-up");
       },
     );
   }
+
+  /** True while the minor-god cards are up. */
+  private godChoiceOpen = false;
+  private pausedBeforeGodChoice = false;
 
   /** Rebuilds the god-power buttons in the top bar. */
   private renderPowerBar(): void {
@@ -1025,6 +1202,9 @@ export class Game implements InputHandlers {
     for (const event of events) {
       if (event.type === "wonder-started") {
         this.hud.addChatMessage(event.message, "system");
+      } else if (event.type === "enemy-defeated") {
+        this.hud.addChatMessage(event.message, "system");
+        this.audio.playPower("age-up");
       } else if (event.type === "win") {
         const humanWon = event.player === 0;
         this.endGame(humanWon, event.message);
@@ -1032,8 +1212,39 @@ export class Game implements InputHandlers {
     }
   }
 
+  /** True while the player still holds a Town Center. */
+  private heldTownCenter = true;
+
+  /**
+   * A razed town is a turning point, not a defeat: the player can rebuild on a
+   * free settlement spot. Saying so is the difference between a setback and a
+   * game that looks broken because nothing happens.
+   */
+  private checkTownCenter(): void {
+    const has = this.sim.buildings.some((b) => b.owner === 0 && b.alive && b.def.roles.includes("settlement"));
+    if (has) {
+      this.heldTownCenter = true;
+      return;
+    }
+    if (!this.heldTownCenter) return;
+    this.heldTownCenter = false;
+    const free = this.sim.freeSettlements().length;
+    this.hud.addChatMessage(
+      free > 0
+        ? `Your Town Center has fallen. You are not out of the game: rebuild one on a free settlement spot (${free} left).`
+        : "Your Town Center has fallen and every settlement is taken. Raze an enemy Town Center and build on its spot.",
+      "system",
+    );
+    this.hud.pulseUnderAttack();
+    this.audio.playPower("curse");
+  }
+
   private endGame(win: boolean, message: string): void {
     this.gameEnded = true;
+    // A god-choice overlay left open would sit over the end screen and eat
+    // its clicks (this blocked the campaign's "Next mission" button).
+    this.godChoiceOpen = false;
+    this.hud.hideGodChoice();
     if (this.onGameEnd?.(win, message)) return; // a campaign mission handles its own end screen
     this.hud.showEnd(win, message, () => {
       this.hud.hideEnd();
@@ -1136,7 +1347,17 @@ export class Game implements InputHandlers {
         Math.round(scoreOf(this.sim, player.id)),
       ]);
     }
-    this.hud.showScore(rows, objectiveLines(this.setup));
+    // The live line comes last: it is the one the player is looking for when
+    // the map looks empty but the match has not ended.
+    const objectives = [...objectiveLines(this.setup)];
+    const live = remainingEnemies(this.sim);
+    if (live !== "") objectives.push(live);
+    const free = this.sim.freeSettlements().length;
+    const mine = this.sim.settlements.filter((spot) => spot.usedBy === 0).length;
+    objectives.push(
+      `Settlements: you hold ${mine} of ${this.sim.settlements.length}; ${free} free to build a Town Center on.`,
+    );
+    this.hud.showScore(rows, objectives);
     this.audio.playClick();
   }
 
@@ -1178,19 +1399,34 @@ export class Game implements InputHandlers {
       this.updateQueueInfo();
     }
 
+    // Placing a building flattens its pad in the simulation; lift the change
+    // into the visible ground mesh once, on the frame it happens.
+    if (this.sim.buildings.length !== this.knownBuildingCount) {
+      this.knownBuildingCount = this.sim.buildings.length;
+      this.view.terrainMesh.refreshHeights(this.sim.terrain);
+    }
+
     // 2. The picture.
     this.view.update(deltaSeconds, this.timeSeconds);
+    this.unitsView.setCameraOrientation(this.view.cameraRig.camera.quaternion);
     this.unitsView.update(this.clock.alpha, this.timeSeconds);
     this.buildingsView.update(this.cameraYaw());
     this.effectsView.update(this.timeSeconds);
     // God-power events become light and sound.
     for (const event of this.sim.powerEvents.splice(0)) {
-      if (event.kind === "age-up") this.openGodChoice();
-      else {
+      if (event.kind === "age-up") {
+        // The light show is everyone's; the god choice is the human's alone.
+        this.effectsView.spawn(event, this.timeSeconds);
+        this.audio.playPower(event.kind);
+        if (event.player === 0) this.openGodChoice();
+      } else {
         this.effectsView.spawn(event, this.timeSeconds);
         this.audio.playPower(event.kind);
       }
     }
+    // An age whose god was never chosen is offered again, so the new age is
+    // never left with no power and no myth units.
+    if (!this.paused && !this.godChoiceOpen && this.sim.pendingGodChoice(0)) this.openGodChoice();
     this.unitsView.setSelected(this.selectedUnits());
     this.buildingsView.setSelected(this.selectedBuildings());
     this.view.render();
@@ -1205,7 +1441,7 @@ export class Game implements InputHandlers {
     if (hits.length > 0) {
       this.audio.playHit();
       for (const hit of hits) {
-        this.unitsView.addHitSpark(hit.x, hit.z, this.timeSeconds, hit.ranged);
+        this.unitsView.addHit(hit, this.timeSeconds);
         if (hit.owner === 0) this.warnUnderAttack(hit.name);
       }
     }
@@ -1248,6 +1484,7 @@ export class Game implements InputHandlers {
       ai.defend(this.sim);
     }
     this.checkVictory();
+    this.checkTownCenter();
     for (const hook of this.tickHooks) hook();
     // Hide props whose resources ran out (chopped trees, mined-out mines, caught fish).
     for (const prop of this.sim.props) {
@@ -1269,6 +1506,32 @@ const hiddenProps = new WeakSet<object>();
 
 function unitDefName(id: string): string {
   return unitDef(id).name;
+}
+
+/** The name of a monster's special attack, for the selection panel. */
+function abilityName(ability: { kind: string; hold?: number; distance?: number }): string {
+  switch (ability.kind) {
+    case "charge":
+      return `Gore: charges and knocks the target back ${ability.distance ?? 0} units`;
+    case "throw":
+      return `Throw: hurls the target ${ability.distance ?? 0} units away`;
+    case "petrify":
+      return `Petrify: turns the target to stone for ${ability.hold ?? 0}s`;
+    case "stun":
+      return `Stun: holds the target for ${ability.hold ?? 0}s`;
+    default:
+      return ability.kind;
+  }
+}
+
+/** What a player is short of for a cost, as "30 food + 10 gold", or "". */
+function missingResources(have: { food: number; wood: number; gold: number; favor: number }, cost: { food?: number; wood?: number; gold?: number; favor?: number }): string {
+  const parts: string[] = [];
+  for (const key of ["food", "wood", "gold", "favor"] as const) {
+    const needed = (cost[key] ?? 0) - have[key];
+    if (needed > 0.5) parts.push(`${Math.ceil(needed)} ${key}`);
+  }
+  return parts.join(" + ");
 }
 
 /** "40 food + 20 wood" style cost text for command buttons. */

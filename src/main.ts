@@ -50,8 +50,25 @@ let campaign: Campaign;
 let campaignMissionIndex = -1;
 let musicEnabled = true;
 
-/** Builds the world for a match behind the loading screen, then runs it. */
+let sessionStarting = false;
+
+/**
+ * Starts a session, ignoring duplicate requests while one is already being
+ * built (a double-clicked menu button used to build two matches at once and
+ * stack their hint messages, audio and input handlers).
+ */
 async function startSession(match: BuiltMatch, options: { replay?: boolean } = {}): Promise<void> {
+  if (sessionStarting) return;
+  sessionStarting = true;
+  try {
+    await buildSession(match, options);
+  } finally {
+    sessionStarting = false;
+  }
+}
+
+/** Builds the world for a match behind the loading screen, then runs it. */
+async function buildSession(match: BuiltMatch, options: { replay?: boolean } = {}): Promise<void> {
   disposeSession();
   hud.setProgress(0.05, "Shaping the land");
   await nextFrame();
@@ -162,17 +179,59 @@ function startReplay(saveId: string): void {
   });
 }
 
-/** The campaign's dialogue and mission-end callbacks, wired to the UI. */
+/** Slow cinematic orbit for briefings/cutscenes: letterbox in, camera drifts. */
+function cutsceneCamera(focus: { x: number; z: number } | undefined, distance: number): void {
+  const rig = session?.view.cameraRig;
+  if (!rig || !focus) return;
+  rig.autoOrbit = true;
+  rig.setShot(distance, 0.72);
+  rig.focusOn(focus.x, focus.z);
+}
+
+/** Hands the camera back to the player (keeping the current ground point). */
+function restoreCamera(): void {
+  const rig = session?.view.cameraRig;
+  if (!rig) return;
+  rig.autoOrbit = false;
+  rig.setShot(62, 0.86);
+}
+
+/**
+ * The campaign's dialogue and mission-end callbacks, wired to the UI.
+ * Dialogue plays over a paused world with a slow orbiting camera and
+ * letterbox bars — the enemy must not get free moves while you read.
+ */
 const campaignCallbacks: CampaignCallbacks = {
-  showLine: (speaker, text, onNext) => campaignUi.showLine(speaker, text, onNext),
-  hideDialogue: () => campaignUi.hideDialogue(),
+  showLine: (speaker, text, onNext) => {
+    if (session) session.game.paused = true;
+    campaignUi.setCutscene(true);
+    const world = session?.match.world;
+    cutsceneCamera(world?.townCenterOf(0) ?? session?.match.startSpots[0], 30);
+    campaignUi.showLine(speaker, text, onNext);
+  },
+  hideDialogue: () => {
+    campaignUi.hideDialogue();
+    campaignUi.setCutscene(false);
+    restoreCamera();
+    if (session) session.game.paused = false;
+  },
+  showCutsceneLines: (lines, onDone) => {
+    if (session) session.game.paused = true;
+    campaignUi.setCutscene(true);
+    const world = session?.match.world;
+    cutsceneCamera(world?.townCenterOf(0) ?? session?.match.startSpots[0], 44);
+    campaignUi.showCutsceneLines(lines, () => {
+      campaignUi.setCutscene(false);
+      restoreCamera();
+      if (session) session.game.paused = false;
+      onDone();
+    });
+  },
   onMissionEnd: (won, mission, hasNext) => {
     if (session) session.game.paused = true;
     campaignUi.showMissionEnd(won, mission, hasNext);
   },
-  setObjectives: () => {
-    // Mission objectives live in setup.objectives and show in the score screen (Tab).
-  },
+  setObjectives: (lines) => campaignUi.setObjectives(lines),
 };
 
 /** Builds and runs a campaign mission, wiring the campaign runner into the game loop. */
@@ -182,6 +241,7 @@ function startCampaignMission(index: number): void {
   campaignUi.hideSelect();
   campaignUi.hideBriefing();
   campaignUi.hideMissionEnd();
+  campaignUi.setCutscene(false); // a skip may have interrupted a cutscene
   void startSession(match).then(() => {
     if (!session) return;
     const game = session.game;
@@ -364,10 +424,16 @@ async function boot(): Promise<void> {
     localStorage.setItem(QUALITY_KEY, level);
   };
   hud.onCheatsToggle = (allowed) => {
-    if (session) {
-      session.match.world.player(0).cheatsAllowed = allowed;
-      hud.addChatMessage(`Cheat codes ${allowed ? "allowed" : "disabled"} for this game.`, "system");
+    if (!session) return;
+    if (session.game.campaignMode) {
+      // The campaign is cheat-free by design (CHANNEL SURFING excepted); the
+      // pause-menu toggle must not quietly re-enable them mid-mission.
+      session.match.world.player(0).cheatsAllowed = false;
+      hud.addChatMessage("Cheat codes stay off during the campaign. (CHANNEL SURFING still works.)", "system");
+      return;
     }
+    session.match.world.player(0).cheatsAllowed = allowed;
+    hud.addChatMessage(`Cheat codes ${allowed ? "allowed" : "disabled"} for this game.`, "system");
   };
   hud.onSaveNamed = (name) => {
     if (!session) return;

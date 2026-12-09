@@ -40,6 +40,7 @@ export const CULTURES: readonly Culture[] = [
     scout: "greek-kataskopos",
     townCenter: "greek-town-center",
     buildMenu: [
+      "greek-town-center",
       "greek-house",
       "greek-granary",
       "greek-storehouse",
@@ -66,6 +67,7 @@ export const CULTURES: readonly Culture[] = [
     scout: "egyptian-pharaoh",
     townCenter: "egyptian-town-center",
     buildMenu: [
+      "egyptian-town-center",
       "egyptian-house",
       "egyptian-granary",
       "egyptian-storehouse",
@@ -98,6 +100,7 @@ export const CULTURES: readonly Culture[] = [
     scout: "norse-berserk",
     townCenter: "norse-town-center",
     buildMenu: [
+      "norse-town-center",
       "norse-house",
       "norse-granary",
       "norse-storehouse",
@@ -126,6 +129,7 @@ export const CULTURES: readonly Culture[] = [
     scout: "atlantean-kataskopos",
     townCenter: "atlantean-town-center",
     buildMenu: [
+      "atlantean-town-center",
       "atlantean-house",
       "atlantean-granary",
       "atlantean-storehouse",

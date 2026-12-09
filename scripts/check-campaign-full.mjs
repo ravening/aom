@@ -33,11 +33,22 @@ const unlocked = () => page.evaluate(() => JSON.parse(localStorage.getItem("pant
 const report = [];
 
 async function clickThroughDialogue() {
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 16; i++) {
     const visible = await page.evaluate(() => !document.getElementById("dialogue-box").classList.contains("hidden"));
     if (!visible) return;
     await page.click("#btn-dialogue-next");
     await page.waitForTimeout(120);
+  }
+}
+
+/** After a win the outro cutscene plays first; click through it to the end card. */
+async function dismissOutro() {
+  for (let i = 0; i < 60; i++) {
+    const endVisible = await page.evaluate(() => !document.getElementById("mission-end-screen").classList.contains("hidden"));
+    if (endVisible) return;
+    const dlgVisible = await page.evaluate(() => !document.getElementById("dialogue-box").classList.contains("hidden"));
+    if (dlgVisible) await page.click("#btn-dialogue-next").catch(() => {});
+    await page.waitForTimeout(200);
   }
 }
 
@@ -80,6 +91,7 @@ for (let i = 0; i < 20; i++) {
   });
   if (i % 5 === 0) await page.screenshot({ path: join(outputFolder, `mission-${i + 1}.png`) });
   await page.evaluate(() => window.__pantheonClash.game.endMatch(true, "debug win"));
+  await dismissOutro();
   await page.waitForSelector("#mission-end-screen:not(.hidden)", { timeout: 5000 });
   const end = await page.evaluate(() => ({
     title: document.getElementById("mission-end-title").textContent,

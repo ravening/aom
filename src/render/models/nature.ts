@@ -115,32 +115,36 @@ export function buildNatureModels(): NatureModels {
   const barkLight = new Color("#86653f");
 
   // Broadleaf tree: a trunk with two branches and a crown of leafy clumps.
+  // The crown sits high and a little tighter than before, so soldiers under
+  // the canopy stay visible instead of marching inside a green blob.
   const tree = new ModelBuilder(11);
-  tree.add(new CylinderGeometry(0.2, 0.38, 2.4, 8), trunkBrown, { y: 1.2, jitter: 0.12 });
+  tree.add(new CylinderGeometry(0.2, 0.38, 2.9, 8), trunkBrown, { y: 1.45, jitter: 0.12 });
   tree.add(new CylinderGeometry(0.09, 0.15, 1.2, 6), barkLight, {
     x: 0.45,
-    y: 2.5,
+    y: 3.0,
     rz: -0.6,
     jitter: 0.1,
   });
   tree.add(new CylinderGeometry(0.09, 0.15, 1.2, 6), barkLight, {
     x: -0.4,
-    y: 2.55,
+    y: 3.05,
     rz: 0.7,
     jitter: 0.1,
   });
   const leafColours = ["#4f8a35", "#5f9c3c", "#437a2f", "#6aa544", "#558f38"].map((hex) => new Color(hex));
   const clumps: Array<[number, number, number, number]> = [
-    [0, 3.5, 0, 1.55],
-    [0.95, 3.1, 0.2, 1.15],
-    [-0.9, 3.2, -0.15, 1.2],
-    [0.15, 3.1, 0.95, 1.1],
-    [-0.2, 3.05, -0.95, 1.05],
-    [0.35, 4.4, -0.25, 1.05],
-    [-0.5, 4.2, 0.45, 0.95],
+    [0, 4.25, 0, 1.35],
+    [0.85, 3.85, 0.18, 1.0],
+    [-0.8, 3.95, -0.13, 1.05],
+    [0.13, 3.85, 0.85, 0.95],
+    [-0.18, 3.8, -0.85, 0.9],
+    [0.3, 5.1, -0.22, 0.92],
+    [-0.44, 4.9, 0.4, 0.83],
   ];
   clumps.forEach(([x, y, z, radius], index) => {
-    tree.add(new IcosahedronGeometry(radius, 1), leafColours[index % leafColours.length]!, {
+    // Detail 0 (20 faces): faceted clumps read the same at game distance and
+    // a forest costs a quarter of the triangles of the subdivided version.
+    tree.add(new IcosahedronGeometry(radius, 0), leafColours[index % leafColours.length]!, {
       x,
       y,
       z,
@@ -150,14 +154,14 @@ export function buildNatureModels(): NatureModels {
     });
   });
 
-  // Pine tree: a straight trunk with three layers of needles.
+  // Pine tree: a tall bare trunk with three layers of needles held high.
   const pine = new ModelBuilder(23);
   const needleDark = new Color("#2f5d34");
   const needleLight = new Color("#3d7140");
-  pine.add(new CylinderGeometry(0.14, 0.3, 2.2, 7), trunkBrown, { y: 1.1, jitter: 0.1 });
-  pine.add(new ConeGeometry(1.55, 2.3, 9), needleDark, { y: 2.5, jitter: 0.18, smooth: false });
-  pine.add(new ConeGeometry(1.2, 2.0, 9), needleLight, { y: 3.75, ry: 0.35, jitter: 0.18, smooth: false });
-  pine.add(new ConeGeometry(0.82, 1.8, 9), needleDark, { y: 4.9, ry: 0.7, jitter: 0.18, smooth: false });
+  pine.add(new CylinderGeometry(0.14, 0.3, 3.1, 7), trunkBrown, { y: 1.55, jitter: 0.1 });
+  pine.add(new ConeGeometry(1.35, 2.0, 9), needleDark, { y: 3.3, jitter: 0.18, smooth: false });
+  pine.add(new ConeGeometry(1.05, 1.8, 9), needleLight, { y: 4.5, ry: 0.35, jitter: 0.18, smooth: false });
+  pine.add(new ConeGeometry(0.72, 1.6, 9), needleDark, { y: 5.7, ry: 0.7, jitter: 0.18, smooth: false });
 
   // Rock: a cluster of weathered stones of different sizes.
   const stone = new Color("#8c877c");
@@ -225,9 +229,9 @@ export function buildNatureModels(): NatureModels {
   // Berry bush: leafy dome with red berries.
   const bush = new ModelBuilder(59);
   const bushGreen = new Color("#3f7d33");
-  bush.add(new IcosahedronGeometry(0.85, 1), bushGreen, { y: 0.6, sx: 1.25, sy: 0.85, jitter: 0.24, smooth: false });
-  bush.add(new IcosahedronGeometry(0.55, 1), new Color("#4d8c3a"), { x: 0.7, y: 0.5, z: 0.3, jitter: 0.24, smooth: false });
-  bush.add(new IcosahedronGeometry(0.5, 1), bushGreen, { x: -0.6, y: 0.5, z: -0.4, jitter: 0.24, smooth: false });
+  bush.add(new IcosahedronGeometry(0.85, 0), bushGreen, { y: 0.6, sx: 1.25, sy: 0.85, jitter: 0.24, smooth: false });
+  bush.add(new IcosahedronGeometry(0.55, 0), new Color("#4d8c3a"), { x: 0.7, y: 0.5, z: 0.3, jitter: 0.24, smooth: false });
+  bush.add(new IcosahedronGeometry(0.5, 0), bushGreen, { x: -0.6, y: 0.5, z: -0.4, jitter: 0.24, smooth: false });
   const berries = new ModelBuilder(61);
   const berryRed = new Color("#c0283a");
   const berryRng = new Rng(67);

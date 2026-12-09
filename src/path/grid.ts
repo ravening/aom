@@ -106,60 +106,72 @@ export class PathGrid {
   }
 
   /**
+   * Labels every free cell with the id of the component it can be walked to,
+   * recording each component's size. Returns how many free cells there are.
+   * Uses canStep, so a component is exactly what a unit can walk: two cells
+   * that only touch at a corner between two blocked cells are not joined.
+   */
+  private labelComponents(component: Int32Array, sizes: number[]): number {
+    const total = this.cols * this.rows;
+    const queue: number[] = [];
+    component.fill(-1);
+    sizes.length = 0;
+    let freeCells = 0;
+    for (let i = 0; i < total; i++) {
+      if (this.blocked[i] !== FREE || component[i] !== -1) continue;
+      const id = sizes.length;
+      let size = 0;
+      queue.length = 0;
+      queue.push(i);
+      component[i] = id;
+      while (queue.length > 0) {
+        const cell = queue.pop()!;
+        size++;
+        const cx = cell % this.cols;
+        const cz = Math.floor(cell / this.cols);
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dz === 0) continue;
+            if (!this.canStep(cx, cz, dx, dz)) continue;
+            const n = (cz + dz) * this.cols + cx + dx;
+            if (component[n] !== -1) continue;
+            component[n] = id;
+            queue.push(n);
+          }
+        }
+      }
+      sizes.push(size);
+      freeCells += size;
+    }
+    return freeCells;
+  }
+
+  /** The id of the biggest component, or -1 when nothing is walkable. */
+  private largestComponent(sizes: readonly number[]): number {
+    let largest = 0;
+    for (let i = 1; i < sizes.length; i++) if (sizes[i]! > sizes[largest]!) largest = i;
+    return sizes.length === 0 ? -1 : largest;
+  }
+
+  /**
    * Dense forest can seal off parts of the island. Where that happens, a narrow
    * path is cleared through the trees (never through water or cliffs) so every
-   * sizeable piece of land stays reachable on foot.
+   * sizeable piece of land stays reachable on foot. Connectivity is measured
+   * with the same step rule as the pathfinder, so a corridor only counts once a
+   * unit can really walk it, and carving stops as soon as the open land is one
+   * walkable piece.
    */
   private carveCorridors(): void {
     const total = this.cols * this.rows;
-    const component = new Int32Array(total).fill(-1);
+    const component = new Int32Array(total);
     const sizes: number[] = [];
     const queue: number[] = [];
 
     for (;;) {
-      // Label every free cell with its component.
-      component.fill(-1);
-      sizes.length = 0;
-      let freeCells = 0;
-      for (let i = 0; i < total; i++) {
-        if (this.blocked[i] !== FREE || component[i] !== -1) continue;
-        const id = sizes.length;
-        let size = 0;
-        queue.length = 0;
-        queue.push(i);
-        component[i] = id;
-        while (queue.length > 0) {
-          const cell = queue.pop()!;
-          size++;
-          const cx = cell % this.cols;
-          const cz = Math.floor(cell / this.cols);
-          for (let dz = -1; dz <= 1; dz++) {
-            for (let dx = -1; dx <= 1; dx++) {
-              if (dx === 0 && dz === 0) continue;
-              const nx = cx + dx;
-              const nz = cz + dz;
-              if (nx < 0 || nz < 0 || nx >= this.cols || nz >= this.rows) continue;
-              const n = nz * this.cols + nx;
-              if (this.blocked[n] !== FREE || component[n] !== -1) continue;
-              component[n] = id;
-              queue.push(n);
-            }
-          }
-        }
-        sizes.push(size);
-        freeCells += size;
-      }
-
-      let largest = 0;
-      for (let i = 1; i < sizes.length; i++) if (sizes[i]! > sizes[largest]!) largest = i;
-      if (sizes.length <= 1 || sizes[largest]! >= CONNECTED_SHARE * freeCells) {
-        // Remember a cell of the main landmass.
-        for (let i = 0; i < total; i++) {
-          if (this.blocked[i] === FREE && component[i] === largest) {
-            this.mainLand = { cx: i % this.cols, cz: Math.floor(i / this.cols) };
-            break;
-          }
-        }
+      const freeCells = this.labelComponents(component, sizes);
+      const largest = this.largestComponent(sizes);
+      if (largest === -1 || sizes[largest]! >= CONNECTED_SHARE * freeCells) {
+        this.rememberMainLand(component, largest);
         return;
       }
 
@@ -189,14 +201,15 @@ export class PathGrid {
             const n = nz * this.cols + nx;
             if (distance[n] !== -1) continue;
             if (this.blocked[n] === FREE) {
-              if (component[n] !== largest && sizes[component[n]!]! >= MIN_POCKET_CELLS) {
+              if (this.canStep(cx, cz, dx, dz) && component[n] !== largest && sizes[component[n]!]! >= MIN_POCKET_CELLS) {
                 target = n;
                 parent[n] = cell;
                 break;
               }
               continue;
             }
-            if (this.blocked[n] === WATER_BLOCKED) continue; // never carve the sea
+            // Only trees give way: the sea and the cliffs stay where they are.
+            if (this.blocked[n] !== PROP_BLOCKED) continue;
             distance[n] = distance[cell]! + 1;
             parent[n] = cell;
             queue.push(n);
@@ -204,21 +217,31 @@ export class PathGrid {
         }
       }
       if (target === -1) {
-        // Nothing more can be connected (the rest is across water); remember the main landmass.
-        for (let i = 0; i < total; i++) {
-          if (this.blocked[i] === FREE && component[i] === largest) {
-            this.mainLand = { cx: i % this.cols, cz: Math.floor(i / this.cols) };
-            break;
-          }
-        }
+        // Nothing more can be connected (the rest is across water or cliffs).
+        this.rememberMainLand(component, largest);
         return;
       }
       // Clear the corridor: walk back from the target to the largest component,
       // unblocking every tree-blocked cell on the way.
       let cell: number = parent[target]!;
       while (cell !== -1 && distance[cell]! > 0) {
-        if (this.blocked[cell] !== WATER_BLOCKED && this.blocked[cell] !== FREE) this.blocked[cell] = FREE;
+        if (this.blocked[cell] === PROP_BLOCKED) this.blocked[cell] = FREE;
         cell = parent[cell]!;
+      }
+    }
+  }
+
+  /** Remembers one free cell of the biggest walkable piece, for placing towns. */
+  private rememberMainLand(component: Int32Array, largest: number): void {
+    if (largest < 0) {
+      this.mainLand = null;
+      return;
+    }
+    const total = this.cols * this.rows;
+    for (let i = 0; i < total; i++) {
+      if (this.blocked[i] === FREE && component[i] === largest) {
+        this.mainLand = { cx: i % this.cols, cz: Math.floor(i / this.cols) };
+        return;
       }
     }
   }
@@ -373,8 +396,12 @@ export class PathGrid {
     return true;
   }
 
-  /** Size of the walkable component containing a world position (0 when blocked). */
-  componentSizeAt(x: number, z: number): number {
+  /**
+   * Size of the walkable component containing a world position (0 when blocked),
+   * counted up to `limit` cells: callers that only need to know whether the
+   * ground is a sealed pocket can pass a small limit and stop early.
+   */
+  componentSizeAt(x: number, z: number, limit = Number.POSITIVE_INFINITY): number {
     const start = this.nearestFree(x, z, 2);
     if (!start) return 0;
     const total = this.cols * this.rows;
@@ -382,7 +409,7 @@ export class PathGrid {
     const queue: number[] = [this.cellIndex(start.cx, start.cz)];
     seen[queue[0]!] = 1;
     let size = 0;
-    while (queue.length > 0) {
+    while (queue.length > 0 && size < limit) {
       const cell = queue.pop()!;
       size++;
       const cx = cell % this.cols;
@@ -399,6 +426,72 @@ export class PathGrid {
       }
     }
     return size;
+  }
+
+  /**
+   * A cell of the biggest walkable piece that touches the ring at `radius`
+   * around (x, z), on the nearest side. This is the ground a building of that
+   * footprint opens onto: only cells beside the ring count, so an island across
+   * the water is never mistaken for the building's own doorstep.
+   */
+  componentTouchingRing(x: number, z: number, radius: number): { cx: number; cz: number } | null {
+    const total = this.cols * this.rows;
+    const component = new Int32Array(total);
+    const sizes: number[] = [];
+    this.labelComponents(component, sizes);
+    const centre = this.cellAt(x, z);
+    const reach = Math.ceil((radius + this.cellSize) / this.cellSize);
+    const tolerance = this.cellSize * 0.8;
+    const nearest = new Map<number, { cx: number; cz: number; distance: number }>();
+    let bestId = -1;
+    for (let dz = -reach; dz <= reach; dz++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        const cx = centre.cx + dx;
+        const cz = centre.cz + dz;
+        if (cx < 0 || cz < 0 || cx >= this.cols || cz >= this.rows) continue;
+        const id = component[this.cellIndex(cx, cz)]!;
+        if (id < 0) continue;
+        const point = this.cellCentre(cx, cz);
+        const distance = Math.hypot(point.x - x, point.z - z);
+        if (Math.abs(distance - radius) > tolerance) continue;
+        if (bestId < 0 || sizes[id]! > sizes[bestId]!) bestId = id;
+        const seen = nearest.get(id);
+        if (!seen || distance < seen.distance) nearest.set(id, { cx, cz, distance });
+      }
+    }
+    const best = bestId < 0 ? null : nearest.get(bestId);
+    return best ? { cx: best.cx, cz: best.cz } : null;
+  }
+
+  /** True when an unbroken walkable path joins two world positions. */
+  areConnected(ax: number, az: number, bx: number, bz: number): boolean {
+    const from = this.nearestFree(ax, az, 8);
+    const to = this.nearestFree(bx, bz, 8);
+    if (!from || !to) return false;
+    const goal = this.cellIndex(to.cx, to.cz);
+    const start = this.cellIndex(from.cx, from.cz);
+    if (start === goal) return true;
+    const total = this.cols * this.rows;
+    const seen = new Uint8Array(total);
+    const queue: number[] = [start];
+    seen[start] = 1;
+    while (queue.length > 0) {
+      const cell = queue.pop()!;
+      const cx = cell % this.cols;
+      const cz = Math.floor(cell / this.cols);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          if (!this.canStep(cx, cz, dx, dz)) continue;
+          const n = (cz + dz) * this.cols + cx + dx;
+          if (seen[n]) continue;
+          if (n === goal) return true;
+          seen[n] = 1;
+          queue.push(n);
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -447,35 +540,13 @@ export class PathGrid {
   /** The connected pieces of walkable land, each with a cell inside it and its size. */
   landComponents(minSize = 12): { cx: number; cz: number; size: number }[] {
     const total = this.cols * this.rows;
-    const component = new Int32Array(total).fill(-1);
+    const component = new Int32Array(total);
     const sizes: number[] = [];
+    this.labelComponents(component, sizes);
     const firstCell: number[] = [];
-    const queue: number[] = [];
     for (let i = 0; i < total; i++) {
-      if (this.blocked[i] !== FREE || component[i] !== -1) continue;
-      const id = sizes.length;
-      let size = 0;
-      queue.length = 0;
-      queue.push(i);
-      component[i] = id;
-      firstCell.push(i);
-      while (queue.length > 0) {
-        const cell = queue.pop()!;
-        size++;
-        const cx = cell % this.cols;
-        const cz = Math.floor(cell / this.cols);
-        for (let dz = -1; dz <= 1; dz++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (dx === 0 && dz === 0) continue;
-            if (!this.canStep(cx, cz, dx, dz)) continue;
-            const n = (cz + dz) * this.cols + cx + dx;
-            if (component[n] !== -1) continue;
-            component[n] = id;
-            queue.push(n);
-          }
-        }
-      }
-      sizes.push(size);
+      const id = component[i]!;
+      if (id >= 0 && firstCell[id] === undefined) firstCell[id] = i;
     }
     const result: { cx: number; cz: number; size: number }[] = [];
     for (let id = 0; id < sizes.length; id++) {

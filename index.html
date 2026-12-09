@@ -12,6 +12,8 @@
   <body>
     <div id="app">
       <canvas id="scene"></canvas>
+      <div id="letterbox-top" class="letterbox hidden"></div>
+      <div id="letterbox-bottom" class="letterbox hidden"></div>
 
       <div id="hud" class="hidden">
         <div id="hud-top-left" class="panel">
@@ -34,6 +36,10 @@
           <button id="btn-pause" class="pc-button small" type="button">Menu</button>
           <button id="btn-settings" class="pc-button small" type="button">Settings</button>
           <button id="btn-music" class="pc-button small" type="button">Music: on</button>
+        </div>
+        <div id="campaign-objectives" class="panel hidden">
+          <div class="obj-title">Objectives</div>
+          <ul id="campaign-objectives-list"></ul>
         </div>
         <div id="settings-panel" class="panel hidden">
           <label>Music <input id="vol-music" type="range" min="0" max="100" value="60" /></label>
@@ -113,13 +119,19 @@
               <h3>Selection</h3>
               <p>Left click selects; drag a box for many; Shift adds to the selection; double-click selects all of that type on screen; Ctrl+1-9 assigns a control group, 1-9 recalls it.</p>
               <h3>Commands</h3>
-              <p>Right click: move, gather, hunt, build, attack. Right-click your own Town Center, tower or ship to garrison; right-click land with a transport selected to unload. Set a rally point by selecting a production building and right-clicking the ground.</p>
+              <p>Right click: move, gather, hunt, build, attack. The pointer turns into a sword over anything your soldiers can attack, a hammer over a half-built site and a pick over a resource. Right-click your own Town Center, tower or ship to garrison; right-click land with a transport selected to unload. Set a rally point by selecting a production building and right-clicking the ground.</p>
             </div>
             <div>
               <h3>Economy</h3>
               <p>Workers gather from trees, gold mines, berry bushes and hunted animals, and carry to the nearest drop-off. Farms grow food. Build houses to raise the population cap.</p>
+              <h3>Losing your town</h3>
+              <p>A razed Town Center is not the end of the match: you are beaten only when you have no buildings and no units left. The spot your town stood on is freed when it falls, and a worker can build a new Town Center on any free settlement spot (the Town Center is the first button in the build menu). The score screen (Tab) says how many settlement spots are free.</p>
               <h3>Army and gods</h3>
-              <p>Select a villager and build a Barracks, then select it to train infantry, archers and cavalry. Select soldiers and right-click an enemy to attack. Advance ages at the Town Center and choose a minor god each time; gods bring god powers (top bar) and myth units. Heroes pick up relics.</p>
+              <p>Select a villager and build a Barracks, then select it to train infantry, archers and cavalry. Shift-click a unit button to queue five at once; the button says what is missing when it is greyed out. Advance ages at the Town Center and choose a minor god each time; the game waits while you choose, and the god brings a god power (top bar) plus its myth units at the Temple. Heroes pick up relics.</p>
+              <h3>Fighting</h3>
+              <p>Soldiers with the Attack stance engage anything they can see on their own, including enemy buildings, and move on to the next target when one falls. A unit that is shot at always hits back. Damaged units show a health bar. <b>Ctrl + right click</b> is an attack-move: the squad walks there and fights whatever it meets on the way, then carries on. Myth units have a trick of their own — a Minotaur gores, a Cyclops hurls a man across the field, a Medusa turns him to stone; the selected unit's panel shows what it is and whether it is ready.</p>
+              <h3>Research</h3>
+              <p>Select a building to research its technologies from the command panel: the armory lines at the Barracks (copper, bronze and iron for weapons and armour), the economy lines at the Storehouse or Granary (food, wood, gold, carrying), the tower line at the Tower (Guard Tower, then Ballista Tower), the town line at the Town Center and favor at the Temple. Lines run in order, so the button tells you which technology it is waiting for.</p>
               <h3>Keys</h3>
               <p>H next idle worker, . next idle soldier, Delete removes your selection, Enter chat (cheat codes here), Tab score, Esc pause. All rebindable in the hotkey settings.</p>
             </div>

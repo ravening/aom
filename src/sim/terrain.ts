@@ -35,9 +35,9 @@ export interface Terrain {
   readonly waterLevel: number;
   /** (cells + 1) x (cells + 1) heights, row by row: index = iz * (cells + 1) + ix. */
   readonly heights: Float32Array;
-  /** Lowest and highest ground height. */
-  readonly minHeight: number;
-  readonly maxHeight: number;
+  /** Lowest and highest ground height. Mutable: flattening a building pad can move them. */
+  minHeight: number;
+  maxHeight: number;
   /** World-space bounds: x and z run from min to max. */
   readonly minX: number;
   readonly maxX: number;
@@ -76,7 +76,7 @@ const PROP_AMOUNT: Record<PropKind, { resource: "food" | "wood" | "gold" | null;
 /** The sea floor sits well below the surface, so shores have a visible slope. */
 export const SEA_FLOOR = -3.2;
 export const BEACH_TOP = 1.1;
-export const HILL_HEIGHT = 7.5;
+export const HILL_HEIGHT = 6.4;
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
@@ -262,11 +262,13 @@ export function generateTerrain(seed: number, options: TerrainOptions = {}): Ter
       const rolling = (fbm(u * 6, v * 6, seed + 23, 4) - 0.5) * 1.6;
       let height = SEA_FLOOR + land * (BEACH_TOP - SEA_FLOOR) + rolling * land;
 
-      // Hills and cliffs only in some parts of the land.
-      const hillRegion = smoothstep(0.46, 0.62, fbm(u * 2.4, v * 2.4, seed + 37, 2));
+      // Hills only in some parts of the land. Broad crests and soft shoulders:
+      // the ground has to stay walkable, or the land breaks into pockets that a
+      // worker cannot leave and an army cannot cross.
+      const hillRegion = smoothstep(0.54, 0.72, fbm(u * 2.4, v * 2.4, seed + 37, 2));
       if (hillRegion > 0) {
-        const ridge = ridgedNoise(u * 5.5, v * 5.5, seed + 53, 4);
-        const plateau = smoothstep(0.42, 0.62, ridge);
+        const ridge = ridgedNoise(u * 3.4, v * 3.4, seed + 53, 3);
+        const plateau = smoothstep(0.4, 0.66, ridge);
         height += plateau * HILL_HEIGHT * hillRegion * land;
       }
 
@@ -354,11 +356,16 @@ export function generateProps(terrain: Terrain, seed: number, options: PropOptio
   const rng = new Rng(seed ^ 0x9e3779b9);
   const row = terrain.cells + 1;
   const occupied = new Uint8Array(row * row);
+  // The gold and fish passes after this loop add their objects on top, so their
+  // share comes out of the budget first: the coverage cap counts every object.
+  const goldTarget = Math.max(6, Math.round((terrain.cells / 6) * density));
+  const fishTarget = options.fish ?? 0;
   const maxProps = Math.floor(terrain.cells * terrain.cells * maxCoverage * density);
+  const scattered = Math.max(0, maxProps - goldTarget - fishTarget);
   const props: Prop[] = [];
   let relicsPlaced = 0;
 
-  for (let attempt = 0; attempt < attempts && props.length < maxProps; attempt++) {
+  for (let attempt = 0; attempt < attempts && props.length < scattered; attempt++) {
     const x = rng.range(terrain.minX, terrain.maxX);
     const z = rng.range(terrain.minZ, terrain.maxZ);
     const height = heightAt(terrain, x, z);
@@ -408,15 +415,16 @@ export function generateProps(terrain: Terrain, seed: number, options: PropOptio
   // Gold mines get their own pass: the mixed roll above almost always picks a
   // tree in a forest, which left only a handful of mines for a whole map. Gold
   // is a core resource, so every map gets a spread-out supply.
-  const goldTarget = Math.max(6, Math.round((terrain.cells / 6) * density));
   let goldCount = props.filter((p) => p.kind === "gold").length;
   const goldSpots = props.filter((p) => p.kind === "gold");
   for (let attempt = 0; attempt < goldTarget * 500 && goldCount < goldTarget; attempt++) {
     const x = rng.range(terrain.minX, terrain.maxX);
     const z = rng.range(terrain.minZ, terrain.maxZ);
     const height = heightAt(terrain, x, z);
-    if (height < terrain.waterLevel + 0.75 || height < 2.5) continue;
-    if (slopeAt(terrain, x, z) > 1.5) continue;
+    // Any dry, gentle ground will do: mines used to sit only on high ground, so
+    // they clustered on the hills and a worker could not always get beside one.
+    if (height < terrain.waterLevel + 1.2) continue;
+    if (slopeAt(terrain, x, z) > 1.2) continue;
     const gx = Math.round((x - terrain.minX) / terrain.cellSize);
     const gz = Math.round((z - terrain.minZ) / terrain.cellSize);
     const cell = gz * row + gx;
@@ -431,7 +439,7 @@ export function generateProps(terrain: Terrain, seed: number, options: PropOptio
   }
 
   // Schools of fish on open water, for the fishing ships.
-  const fishCount = options.fish ?? 0;
+  const fishCount = fishTarget;
   for (let i = 0; i < fishCount; i++) {
     for (let attempt = 0; attempt < 200; attempt++) {
       const x = rng.range(terrain.minX, terrain.maxX);

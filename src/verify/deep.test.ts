@@ -15,6 +15,7 @@ import { allUnitDefs } from "../data/units";
 import { buildMatch } from "../core/match";
 import { defaultSetup, type GameSetup, type MapSize } from "../data/setup";
 import { flatTerrain, makeProp } from "../sim/testing";
+import { isLand, slopeAt } from "../sim/terrain";
 import { World } from "../sim/world";
 import { Campaign } from "../campaign/campaign";
 import { MISSIONS } from "../campaign/missions";
@@ -70,6 +71,89 @@ describe("deep: every map generates a playable match", () => {
       const match = buildMatch(setupWith({ mapId: map.id, size: "giant" as MapSize, seed: 777 }));
       if (!match.map.nomad) expect(match.world.townCenterOf(0)).toBeTruthy();
       for (let i = 0; i < 100; i++) match.world.tick(TICK);
+    }
+  });
+});
+
+describe("deep: the ground every match starts on is workable", () => {
+  // A starting unit that lands in a pocket sealed by trees, water or a cliff can
+  // never move, work or fight: the player loses a worker without being told.
+  it("puts every starting unit where it can walk to its own town", () => {
+    for (const map of allMaps()) {
+      for (const seed of [12345, 4242]) {
+        const match = buildMatch(setupWith({ mapId: map.id, seed }));
+        const { world } = match;
+        for (const unit of world.units) {
+          if (unit.def.role === "animal" || unit.def.role === "ship") continue;
+          // The town's own cell is inside its footprint, so the ground that
+          // matters is the doorway the town opens onto.
+          const town = world.townCenterOf(unit.owner);
+          const door = town ? world.grid.componentTouchingRing(town.x, town.z, town.def.radius + 1) : null;
+          const spot: { x: number; z: number } = door
+            ? world.grid.cellCentre(door.cx, door.cz)
+            : match.startSpots[unit.owner] ?? unit;
+          expect(
+            world.grid.areConnected(unit.x, unit.z, spot.x, spot.z),
+            `${map.id} seed ${seed}: unit ${unit.id} (${unit.def.id}) is cut off from its town`,
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
+  // On a map played on foot the enemy base has to be reachable: a wall of
+  // mountains or a lake across the middle ends the game before it starts.
+  it("joins the two starting towns by land on the maps played on foot", () => {
+    for (const map of allMaps()) {
+      if (map.type === "sea") continue;
+      for (const seed of [12345, 777, 4242]) {
+        const match = buildMatch(setupWith({ mapId: map.id, seed }));
+        const { world } = match;
+        const mine = world.units.find((u) => u.owner === 0 && u.def.role === "worker");
+        const foe = world.units.find((u) => u.owner === 1 && u.def.role === "worker");
+        if (!mine || !foe) continue;
+        expect(
+          world.grid.findPath(mine.x, mine.z, foe.x, foe.z),
+          `${map.id} seed ${seed}: no way to walk from one base to the other`,
+        ).not.toBeNull();
+      }
+    }
+  });
+
+  // The reported bug: a villager sent to the gold mine beside its town stood
+  // still forever, so gold never came in and nothing could be researched.
+  it("mines the gold beside the town", () => {
+    for (const mapId of ["acropolis", "midgard", "savannah"]) {
+      const match = buildMatch(setupWith({ mapId, seed: 12345 }));
+      const { world } = match;
+      const villager = world.units.find((u) => u.owner === 0 && u.def.role === "worker")!;
+      const mine = world.props
+        .filter((p) => p.kind === "gold")
+        .sort((a, b) => Math.hypot(a.x - villager.x, a.z - villager.z) - Math.hypot(b.x - villager.x, b.z - villager.z))[0]!;
+      const goldBefore = world.player(0).resources.gold;
+      expect(world.gatherOrder([villager], { kind: "prop", prop: mine })).toBe(1);
+      for (let i = 0; i < 20 * 90; i++) world.tick(TICK);
+      expect(world.player(0).resources.gold, `${mapId}: the villager never brought gold home`).toBeGreaterThan(goldBefore);
+      expect(mine.amount).toBeLessThan(500);
+    }
+  });
+
+  it("keeps most of the land walkable instead of a wall of mountains", () => {
+    for (const map of allMaps()) {
+      const match = buildMatch(setupWith({ mapId: map.id, seed: 12345 }));
+      const world = match.world;
+      const grid = world.grid;
+      let free = 0;
+      let steep = 0;
+      for (let cz = 0; cz < grid.rows; cz++) {
+        for (let cx = 0; cx < grid.cols; cx++) {
+          const centre = grid.cellCentre(cx, cz);
+          if (!isLand(world.terrain, centre.x, centre.z)) continue;
+          free++;
+          if (grid.isBlockedCell(cx, cz) && slopeAt(world.terrain, centre.x, centre.z) > 2.5) steep++;
+        }
+      }
+      expect(steep / Math.max(1, free), `${map.id}: too much impassable mountain`).toBeLessThan(0.1);
     }
   });
 });

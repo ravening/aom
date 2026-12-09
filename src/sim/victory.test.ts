@@ -28,6 +28,41 @@ describe("victory conditions", () => {
     expect(events.some((e) => e.type === "win" && e.player === 0)).toBe(true);
   });
 
+  it("conquest: each beaten enemy is announced, and the last one ends the match", () => {
+    const world = new World(flatTerrain(40, 2), []);
+    for (let i = 0; i < 3; i++) world.addPlayer();
+    const tracker = new VictoryTracker(setupWith(["conquest"]));
+    world.placeBuilding("greek-town-center", 0, -10, 0).state = "complete";
+    const second = world.placeBuilding("greek-town-center", 2, 0, 12);
+    second.state = "complete";
+    const first = world.placeBuilding("greek-town-center", 1, 10, 0);
+    first.state = "complete";
+    // Kill the second enemy first: the match goes on, and it says so.
+    first.alive = false;
+    for (const unit of world.units) if (unit.owner === 1) unit.alive = false;
+    const events = tracker.tick(world, 1 / 20);
+    expect(events.some((e) => e.type === "enemy-defeated" && e.player === 1)).toBe(true);
+    expect(events.some((e) => e.type === "win")).toBe(false);
+    // The second one falls and the match is won.
+    second.alive = false;
+    const later = tracker.tick(world, 1 / 20);
+    expect(later.some((e) => e.type === "win" && e.player === 0)).toBe(true);
+  });
+
+  it("conquest: a razed town is not the end while the player can rebuild", () => {
+    const world = worldWithTwoPlayers();
+    const tracker = new VictoryTracker(setupWith(["conquest"]));
+    const mine = world.placeBuilding("greek-town-center", 0, -10, 0);
+    mine.state = "complete";
+    world.placeBuilding("greek-town-center", 1, 10, 0).state = "complete";
+    // The Town Center falls, but there are still villagers: the game goes on,
+    // because a Town Center can be rebuilt on a free settlement spot.
+    mine.alive = false;
+    world.spawn("greek-villager", 0, -12, 0);
+    expect(tracker.tick(world, 1 / 20)).toEqual([]);
+    expect(tracker.finished).toBe(false);
+  });
+
   it("conquest: the human loses when their own buildings are gone", () => {
     const world = worldWithTwoPlayers();
     const tracker = new VictoryTracker(setupWith(["conquest"]));

@@ -92,12 +92,38 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
   const free = world.playableSettlements();
   const startSpots: { x: number; z: number }[] = [];
   const used = new Set<number>();
+  // On foot-playable maps the towns must be joined by land: a lake or a ridge
+  // between them would leave the players unable to ever reach each other. Sea
+  // maps are left alone, since there the fleet is the way across.
+  const connectedStarts = map.type === "land" || map.type === "river";
+  // The first town also goes on the main landmass when the map has one, so the
+  // game never opens in a corner cut off from the rest of the world.
+  const main = world.grid.mainLand;
+  const onMain: number[] = [];
+  if (main) {
+    const anchor = world.grid.cellCentre(main.cx, main.cz);
+    for (let i = 0; i < free.length; i++) {
+      if (world.grid.areConnected(free[i]!.x, free[i]!.z, anchor.x, anchor.z)) onMain.push(i);
+    }
+  }
   for (const ps of setup.players) {
     // Pick the free spot closest to the point opposite the already-placed players.
     let bestIndex = -1;
     let bestScore = -Infinity;
+    const anchor = startSpots[0];
+    const pool: number[] = [];
     for (let i = 0; i < free.length; i++) {
       if (used.has(i)) continue;
+      pool.push(i);
+    }
+    let candidates = pool;
+    if (connectedStarts && anchor) {
+      const byLand = pool.filter((i) => world.grid.areConnected(free[i]!.x, free[i]!.z, anchor.x, anchor.z));
+      if (byLand.length > 0) candidates = byLand;
+    } else if (!anchor && onMain.length > 0) {
+      candidates = pool.filter((i) => onMain.includes(i));
+    }
+    for (const i of candidates) {
       const spot = free[i]!;
       let score = Math.hypot(spot.x, spot.z); // prefer away from centre first
       for (const placed of startSpots) score -= Math.hypot(spot.x - placed.x, spot.z - placed.z) * 0.5;

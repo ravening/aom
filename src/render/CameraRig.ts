@@ -102,6 +102,12 @@ export class CameraRig {
     this.goalZ = z;
   }
 
+  /** Aims the rig at a shot — distance and pitch (campaign cutscenes use this). */
+  setShot(distance: number, pitch: number): void {
+    this.goalDistance = MathUtils.clamp(distance, 16, 150);
+    this.goalPitch = MathUtils.clamp(pitch, 0.36, 1.36);
+  }
+
   /** Advances the camera by one frame. */
   update(deltaSeconds: number): void {
     const dt = Math.min(deltaSeconds, 0.1);
@@ -116,7 +122,10 @@ export class CameraRig {
     const ease = 1 - Math.exp(-dt * 11);
     this.x = MathUtils.lerp(this.x, this.goalX, ease);
     this.z = MathUtils.lerp(this.z, this.goalZ, ease);
-    this.yaw = MathUtils.lerp(this.yaw, this.goalYaw, ease);
+    // Ease the yaw the short way round, so spinning across the ±π seam does
+    // not take the camera on a full extra turn.
+    const yawDelta = ((this.goalYaw - this.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    this.yaw += yawDelta * ease;
     this.pitch = MathUtils.lerp(this.pitch, this.goalPitch, ease);
     this.distance = MathUtils.lerp(this.distance, this.goalDistance, ease);
 

@@ -103,9 +103,20 @@ await page.keyboard.press("Tab");
 await page.waitForTimeout(200);
 
 // End the match as a win through the game API and check the mission-end card.
+// A win first plays the outro cutscene (typed lines that auto-advance);
+// click through it like a player would.
 await page.evaluate(() => {
   window.__pantheonClash.game.endMatch(true, "debug win");
 });
+for (let i = 0; i < 60; i++) {
+  const endVisible = await page.evaluate(() => !document.getElementById("mission-end-screen").classList.contains("hidden"));
+  if (endVisible) break;
+  const dlgVisible = await page.evaluate(() => !document.getElementById("dialogue-box").classList.contains("hidden"));
+  if (dlgVisible) {
+    await page.click("#btn-dialogue-next").catch(() => {});
+  }
+  await page.waitForTimeout(200);
+}
 await page.waitForSelector("#mission-end-screen:not(.hidden)", { timeout: 5000 });
 const endState = await page.evaluate(() => ({
   title: document.getElementById("mission-end-title").textContent,

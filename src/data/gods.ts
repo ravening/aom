@@ -88,6 +88,11 @@ export const MINOR_GODS: readonly MinorGod[] = [
   { id: "aergia", name: "Aergia", culture: "atlantean", age: "mythic", offeredTo: ["gaia", "oranos"], mythUnits: ["titan"], power: "deconstruct", description: "Destruction. Power: Deconstruct — tears buildings apart." },
 ];
 
+/** The minor god that brings a myth unit, or null for an ordinary unit. */
+export function godOfMythUnit(unitId: string): MinorGod | null {
+  return MINOR_GODS.find((god) => god.mythUnits.includes(unitId)) ?? null;
+}
+
 /** The two minor gods offered to a player advancing to an age, given the major god and earlier choices. */
 export function minorGodChoices(majorGodId: string, age: Age, alreadyChosen: readonly string[]): readonly MinorGod[] {
   return MINOR_GODS.filter(

@@ -101,6 +101,45 @@ describe("combat", () => {
     expect(enemy.alive).toBe(false);
   });
 
+  it("an army standing in an enemy town tears its buildings down without an order", () => {
+    const world = flatWorld();
+    const enemyTc = world.placeBuilding("greek-town-center", 1, 8, 0);
+    enemyTc.state = "complete";
+    const soldiers = [0, 1, 2].map((i) => world.spawn("greek-hoplite", 0, 3 + i, 1));
+    run(world, 25);
+    expect(enemyTc.hp).toBeLessThan(enemyTc.def.hitPoints);
+    // And once the first building falls, they carry on with whatever is next.
+    expect(soldiers.every((u) => u.attackTarget !== null || !u.alive)).toBe(true);
+  });
+
+  it("a unit shot from outside its sight turns on the attacker", () => {
+    const world = flatWorld();
+    const guard = world.spawn("greek-hoplite", 0, 0, 0);
+    const archer = world.spawn("greek-toxotes", 1, guard.def.sight + 4, 0);
+    // Nothing in sight yet, so the guard is idle.
+    run(world, 2);
+    expect(guard.state).toBe("idle");
+    // One arrow lands from beyond its sight: it must not just stand there.
+    world.dealDamage(archer.def.attack!, "archer", archer.def.counters, guard, 1, archer);
+    run(world, 1);
+    expect(guard.state).toBe("attack");
+    expect(guard.attackTarget).toBe(archer);
+    run(world, 20);
+    expect(archer.hp).toBeLessThan(archer.def.hitPoints);
+  });
+
+  it("a hit is recorded with the attacker's position and the victim's id", () => {
+    const world = flatWorld();
+    const archer = world.spawn("greek-toxotes", 0, 0, 0);
+    const target = world.spawn("greek-hoplite", 1, 6, 0);
+    world.dealDamage(archer.def.attack!, "archer", archer.def.counters, target, 0, archer);
+    const hit = world.hitEvents.at(-1)!;
+    // The picture draws the arrow from here to there, so both ends are needed.
+    expect(hit.targetId).toBe(target.id);
+    expect(hit.fromX).toBeCloseTo(archer.x);
+    expect(hit.damage).toBeGreaterThan(0);
+  });
+
   it("a no-attack unit never fights on its own", () => {
     const world = flatWorld();
     const villager = world.spawn("greek-villager", 0, 0, 0);

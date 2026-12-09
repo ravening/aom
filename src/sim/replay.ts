@@ -25,7 +25,9 @@ export interface ActionEntry {
     | "delete"
     | "place"
     | "train"
+    | "research"
     | "attack"
+    | "attackMove"
     | "age"
     | "god"
     | "power"
@@ -119,6 +121,17 @@ export function applyAction(world: World, entry: ActionEntry, chat?: (text: stri
       const building = world.buildings.find((b) => b.id === (a[0] as number));
       if (!building) return false;
       world.train(building, a[1] as string);
+      return true;
+    }
+    case "research": {
+      const building = world.buildings.find((b) => b.id === (a[0] as number));
+      if (!building) return false;
+      world.research(building, a[1] as string);
+      return true;
+    }
+    case "attackMove": {
+      const units = (a[0] as number[]).map((id) => world.units.find((u) => u.id === id)).filter((u) => u !== undefined);
+      world.attackMoveOrder(units, a[1] as number, a[2] as number);
       return true;
     }
     case "attack": {

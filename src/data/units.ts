@@ -26,6 +26,23 @@ export interface Armor {
   readonly crush: number;
 }
 
+/**
+ * The trick a myth unit pulls instead of a plain blow. Myth units are what makes
+ * a fight in Age of Mythology different from a fight between soldiers, and a
+ * monster that only hits harder is just a bigger soldier.
+ */
+export interface SpecialAbility {
+  readonly kind: "charge" | "throw" | "petrify" | "stun";
+  /** Seconds between uses. */
+  readonly cooldown: number;
+  /** Extra damage the trick adds to the blow. */
+  readonly damage?: number;
+  /** How far the target is hurled, in world units. */
+  readonly distance?: number;
+  /** Seconds the target is held still by a petrify or a stun. */
+  readonly hold?: number;
+}
+
 export interface UnitDef {
   /** Data id, for example "greek-villager". */
   readonly id: string;
@@ -52,8 +69,16 @@ export interface UnitDef {
   readonly minAge?: "archaic" | "classical" | "heroic" | "mythic";
   /** Flying units ignore terrain and water and can only be attacked by ranged units. */
   readonly flying?: boolean;
+  /**
+   * Wild animals roam the map: they flee from soldiers, wander while grazing and
+   * can be hunted for food. The creatures the cheat codes hand out are not wild:
+   * they stay where they are put, take orders and fight like any other unit.
+   */
+  readonly wild?: boolean;
   /** Transport ships carry this many land units. */
   readonly transportCapacity?: number;
+  /** The special attack a myth unit uses when its cooldown allows. */
+  readonly ability?: SpecialAbility;
   /** The model built for this unit in render/models/units.ts. */
   readonly model: string;
 }
@@ -73,7 +98,7 @@ import { EGYPTIAN_UNITS } from "./units-egyptian";
 import { NORSE_UNITS } from "./units-norse";
 import { ATLANTEAN_UNITS } from "./units-atlantean";
 
-const UNIT_DEFS: readonly UnitDef[] = [
+const RAW_UNIT_DEFS: readonly UnitDef[] = [
   {
     id: "greek-villager",
     name: "Villager",
@@ -482,7 +507,7 @@ const UNIT_DEFS: readonly UnitDef[] = [
     radius: 0.8,
     hitPoints: 250,
     sight: 8,
-    attack: { damage: 25, type: "pierce", range: 12, rate: 1.5 },
+    attack: { damage: 25, type: "pierce", range: 12, rate: 1.5, ranged: true },
     model: "bear",
   },
   {
@@ -506,6 +531,7 @@ const UNIT_DEFS: readonly UnitDef[] = [
     radius: 0.5,
     hitPoints: 40,
     sight: 8,
+    wild: true,
     model: "deer",
   },
   {
@@ -517,12 +543,60 @@ const UNIT_DEFS: readonly UnitDef[] = [
     radius: 0.45,
     hitPoints: 25,
     sight: 4,
+    wild: true,
     model: "goat",
   },
   ...EGYPTIAN_UNITS,
   ...NORSE_UNITS,
   ...ATLANTEAN_UNITS,
 ];
+
+/**
+ * The special attack of each monster, kept in one table so the unit definitions
+ * above stay a plain list of numbers and the tricks can be read together.
+ *
+ * AoM's myth units are not soldiers with more hit points: a Minotaur gores, a
+ * Cyclops throws a man across the field, a Medusa turns him to stone. That is the
+ * difference this table buys.
+ */
+const ABILITIES: Record<string, SpecialAbility> = {
+  // Greek
+  minotaur: { kind: "charge", cooldown: 8, damage: 16, distance: 3 },
+  cyclops: { kind: "throw", cooldown: 11, damage: 22, distance: 5.5 },
+  medusa: { kind: "petrify", cooldown: 13, damage: 12, hold: 5 },
+  "nemean-lion": { kind: "charge", cooldown: 7, damage: 12, distance: 2.5 },
+  manticore: { kind: "stun", cooldown: 9, damage: 12, hold: 2.5 },
+  colossus: { kind: "throw", cooldown: 14, damage: 28, distance: 4.5 },
+  chimera: { kind: "charge", cooldown: 10, damage: 18, distance: 3 },
+  // Egyptian
+  sphinx: { kind: "charge", cooldown: 9, damage: 14, distance: 3 },
+  wadjet: { kind: "stun", cooldown: 8, damage: 8, hold: 2 },
+  anubite: { kind: "charge", cooldown: 7, damage: 12, distance: 3.5 },
+  scarab: { kind: "charge", cooldown: 10, damage: 10, distance: 4 },
+  "scorpion-man": { kind: "petrify", cooldown: 12, damage: 10, hold: 4 },
+  mummy: { kind: "petrify", cooldown: 14, damage: 14, hold: 6 },
+  avenger: { kind: "charge", cooldown: 9, damage: 18, distance: 3 },
+  // Norse
+  troll: { kind: "throw", cooldown: 10, damage: 16, distance: 4.5 },
+  "frost-giant": { kind: "throw", cooldown: 12, damage: 20, distance: 5 },
+  "mountain-giant": { kind: "throw", cooldown: 12, damage: 20, distance: 5 },
+  "fire-giant": { kind: "charge", cooldown: 11, damage: 22, distance: 3 },
+  "battle-boar": { kind: "charge", cooldown: 6, damage: 10, distance: 2.5 },
+  "fenris-wolf": { kind: "charge", cooldown: 7, damage: 14, distance: 3.5 },
+  nidhogg: { kind: "throw", cooldown: 12, damage: 26, distance: 5 },
+  kraken: { kind: "throw", cooldown: 12, damage: 20, distance: 5 },
+  "jormun-elver": { kind: "petrify", cooldown: 13, damage: 14, hold: 4 },
+  // Atlantean
+  promethean: { kind: "charge", cooldown: 8, damage: 14, distance: 3 },
+  destroyer: { kind: "charge", cooldown: 9, damage: 18, distance: 3.5 },
+  titan: { kind: "throw", cooldown: 15, damage: 40, distance: 6 },
+};
+
+/** The unit list with the monster abilities folded in. */
+const UNIT_DEFS: readonly UnitDef[] = RAW_UNIT_DEFS.map((def) => {
+  const ability = ABILITIES[def.id];
+  return ability ? { ...def, ability } : def;
+});
 
 const BY_ID = new Map(UNIT_DEFS.map((def) => [def.id, def]));
 

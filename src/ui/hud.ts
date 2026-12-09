@@ -8,10 +8,11 @@
 export interface CommandButton {
   id: string;
   label: string;
-  /** A second line, for example the cost. */
+  /** A second line, for example the cost, or why the button is greyed out. */
   sub?: string;
   enabled: boolean;
-  onClick: () => void;
+  /** Shift-clicking a training button queues five at once, as in the original game. */
+  onClick: (shift: boolean) => void;
 }
 
 /** One button currently in the command panel, kept so a redraw can reuse it. */
@@ -63,6 +64,8 @@ export interface Hud {
   get isChatOpen(): boolean;
   /** Adds a line to the chat log. Kind "system" is shown dimmer. */
   addChatMessage(text: string, kind?: "player" | "system"): void;
+  /** Empties the chat log (a new match starts with a clean log). */
+  clearChat(): void;
   /** Shows the full-screen minor-god choice; onPick receives the chosen god id. */
   showGodChoice(
     title: string,
@@ -303,8 +306,8 @@ export function createHud(): Hud {
           label.className = "cmd-label";
           el.appendChild(label);
           const slot: CommandButtonSlot = { id: command.id, el, label, sub: null, command };
-          el.addEventListener("click", () => {
-            if (slot.command.enabled) slot.command.onClick();
+          el.addEventListener("click", (event) => {
+            if (slot.command.enabled) slot.command.onClick(event.shiftKey);
           });
           commandPanel.appendChild(el);
           return slot;
@@ -467,6 +470,10 @@ export function createHud(): Hud {
       // Keep only the last lines so the log does not grow forever.
       while (chatLog.childNodes.length > 8) chatLog.removeChild(chatLog.firstChild!);
       chatLog.scrollTop = chatLog.scrollHeight;
+    },
+
+    clearChat() {
+      chatLog.textContent = "";
     },
 
     // ---- Pause menu ----

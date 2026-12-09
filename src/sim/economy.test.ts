@@ -188,6 +188,22 @@ describe("economy: training", () => {
     expect(Math.hypot(villager.x - 10, villager.z - 10)).toBeLessThan(2);
   });
 
+  it("the same unit can be queued over and over while it can be paid for", () => {
+    const world = flatWorldWithProps([]);
+    const player = world.player(0);
+    player.resources.food = 1000;
+    player.resources.gold = 1000;
+    const barracks = world.placeBuilding("greek-barracks", 0, 0, 0);
+    barracks.state = "complete";
+    // Five of one type in a row, which is what shift-click asks for.
+    for (let i = 0; i < 5; i++) expect(world.train(barracks, "greek-hoplite")).toBe(true);
+    expect(barracks.trainQueue).toHaveLength(5);
+    // The queue really does put five soldiers on the field.
+    const before = world.units.filter((u) => u.owner === 0).length;
+    run(world, 120);
+    expect(world.units.filter((u) => u.owner === 0).length).toBe(before + 5);
+  });
+
   it("training is refused without food or population room", () => {
     const world = flatWorldWithProps([]);
     const player = world.player(0);

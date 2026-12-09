@@ -25,6 +25,10 @@ export class Player {
   isComputer = false;
   /** Minor gods chosen at each age advance, in order. */
   readonly minorGods: string[] = [];
+  /** The ages this player has already picked a minor god for, so the choice is asked once. */
+  readonly godChoiceAges: Age[] = [];
+  /** Technologies this player has researched. */
+  readonly technologies: string[] = [];
   /** God power ids this player has available (one per age, each usable once). */
   readonly powers: string[] = [];
   /** God power ids already used. */

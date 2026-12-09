@@ -5,7 +5,7 @@ import type { BuildingDef } from "./buildings";
 
 export const ATLANTEAN_BUILDINGS: readonly BuildingDef[] = [
   {
-    id: "atlantean-town-center", name: "Town Center", cost: {}, buildTime: 0, hitPoints: 4400, radius: 3.4,
+    id: "atlantean-town-center", name: "Town Center", cost: { wood: 300, gold: 200 }, buildTime: 45, hitPoints: 4400, radius: 3.4,
     roles: ["dropOff", "production", "population", "settlement"], popProvided: 15,
     accepts: ["food", "wood", "gold"], trains: ["atlantean-citizen"], garrisonCapacity: 8,
     armor: { hack: 0, pierce: 0, crush: 14 }, model: "atlanteanTownCenter",

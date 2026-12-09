@@ -278,7 +278,7 @@ function buildForkboy(): UnitModel {
 function buildBear(): UnitModel {
   const body = new ModelBuilder(125);
   const fur = new Color("#5a4632");
-  body.add(new SphereGeometry(0.55, 9, 7), fur, { y: 0.75, sx: 1.2, sy: 1.0, sz: 1.4, jitter: 0.07 });
+  body.add(new SphereGeometry(0.55, 9, 7), fur, { y: 0.75, sx: 1.45, sy: 1.0, sz: 1.15, jitter: 0.07 });
   body.add(new SphereGeometry(0.3, 8, 6), fur, { x: 0.62, y: 1.15, jitter: 0.06 });
   body.add(new SphereGeometry(0.1, 6, 5), fur, { x: 0.5, y: 1.38 });
   body.add(new SphereGeometry(0.1, 6, 5), fur, { x: 0.72, y: 1.38 });
@@ -649,7 +649,7 @@ function buildElephant(): UnitModel {
   const body = new ModelBuilder(321);
   const grey = new Color("#8e8a80");
   const dark = new Color("#6f6a5f");
-  body.add(new SphereGeometry(0.95, 10, 8), grey, { y: 1.3, sx: 1.25, sy: 1.05, sz: 1.5, jitter: 0.05 });
+  body.add(new SphereGeometry(0.95, 10, 8), grey, { y: 1.3, sx: 1.5, sy: 1.05, sz: 1.25, jitter: 0.05 });
   body.add(new SphereGeometry(0.5, 9, 7), grey, { x: 1.25, y: 1.7 });
   body.add(new CylinderGeometry(0.16, 0.1, 1.1, 6), grey, { x: 1.55, y: 0.9, rz: 0.5 }); // trunk
   body.add(new CylinderGeometry(0.12, 0.06, 0.5, 5), new Color("#e8e0cc"), { x: 1.15, y: 2.05, rz: 0.6 });

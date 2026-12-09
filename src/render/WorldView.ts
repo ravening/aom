@@ -35,6 +35,11 @@ const QUALITY: Record<QualityLevel, { pixelRatio: number; shadows: boolean; shad
   high: { pixelRatio: 2, shadows: true, shadowMapSize: 2048 },
 };
 
+/** Half-width (world units) of the camera-following shadow frustum. */
+const SHADOW_REACH = 130;
+/** Distance from the shadow camera to its target. */
+const SHADOW_DISTANCE = 170;
+
 export class WorldView {
   readonly scene = new Scene();
   readonly renderer: WebGLRenderer;
@@ -52,6 +57,10 @@ export class WorldView {
   private readonly oceanFloor: Mesh;
   private readonly oceanFloorGeometry: PlaneGeometry;
   private readonly oceanFloorMaterial: MeshBasicMaterial;
+  private readonly seaBedColor: Color;
+  /** Camera ground point the shadow frustum is centred on (texel-snapped). */
+  private shadowFocusX = Number.NaN;
+  private shadowFocusZ = Number.NaN;
 
   constructor(canvas: HTMLCanvasElement, terrain: Terrain, props: readonly Prop[], seed: number) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -68,14 +77,16 @@ export class WorldView {
     this.sun.position.copy(this.sunDirection).multiplyScalar(160);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(QUALITY.high.shadowMapSize, QUALITY.high.shadowMapSize);
-    const reach = terrain.cells * terrain.cellSize * 0.62;
+    // The shadow frustum follows the camera (see update) at a fixed reach, so
+    // shadows near the action stay crisp instead of being smeared over the
+    // whole island at a fraction of a texel per unit.
     const shadowCamera = this.sun.shadow.camera;
-    shadowCamera.left = -reach;
-    shadowCamera.right = reach;
-    shadowCamera.top = reach;
-    shadowCamera.bottom = -reach;
-    shadowCamera.near = 20;
-    shadowCamera.far = 380;
+    shadowCamera.left = -SHADOW_REACH;
+    shadowCamera.right = SHADOW_REACH;
+    shadowCamera.top = SHADOW_REACH;
+    shadowCamera.bottom = -SHADOW_REACH;
+    shadowCamera.near = 30;
+    shadowCamera.far = 340;
     shadowCamera.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.03;
@@ -95,6 +106,7 @@ export class WorldView {
     // below keeps the water reading as deep sea out there instead of sky.
     // Match the sea bed so the edge of the island's terrain is not visible through the water.
     const seaBed = new Color(groundTheme(terrain.theme).seaBed);
+    this.seaBedColor = seaBed.clone();
     this.oceanFloorGeometry = new PlaneGeometry(6000, 6000);
     this.oceanFloorMaterial = new MeshBasicMaterial({ color: seaBed, fog: true });
     this.oceanFloor = new Mesh(this.oceanFloorGeometry, this.oceanFloorMaterial);
@@ -126,10 +138,13 @@ export class WorldView {
    */
   setLightingMode(mode: number): void {
     const palettes = [
-      { zenith: "#2f6fb8", horizon: "#c9dcea", sun: "#fff0d2", sunIntensity: 2.5, sky: 0.95, fog: "#c9dcea", exposure: 1.05 },
-      { zenith: "#3a4a8c", horizon: "#e8b06a", sun: "#ffb066", sunIntensity: 1.7, sky: 0.7, fog: "#e8c9a8", exposure: 0.98 },
-      { zenith: "#0a1030", horizon: "#1c2a4a", sun: "#8fa8d8", sunIntensity: 0.55, sky: 0.35, fog: "#16203a", exposure: 0.85 },
-      { zenith: "#4a6a9c", horizon: "#d8c8d8", sun: "#ffd8b0", sunIntensity: 1.9, sky: 0.8, fog: "#d0c8d8", exposure: 1.0 },
+      { zenith: "#2f6fb8", horizon: "#c9dcea", sun: "#fff0d2", sunIntensity: 2.5, sky: 0.95, fog: "#c9dcea", exposure: 1.05, waterSky: "#9fd2e6", glint: "#fff2d9", deep: "#1d6f86", shallow: "#55c0c4" },
+      { zenith: "#3a4a8c", horizon: "#e8b06a", sun: "#ffb066", sunIntensity: 1.7, sky: 0.7, fog: "#e8b06a", exposure: 1.0, waterSky: "#d9a878", glint: "#ffb066", deep: "#17506a", shallow: "#4d8f95" },
+      // Night stays readable: moonlight plus a stronger sky fill, not a blackout.
+      // Fog colour equals the sky horizon in every palette, so the fully
+      // fogged sea meets the sky with no visible square edge.
+      { zenith: "#0a1030", horizon: "#24365e", sun: "#9db8e8", sunIntensity: 1.05, sky: 0.58, fog: "#24365e", exposure: 1.02, waterSky: "#2a3d63", glint: "#b9cdf5", deep: "#0d2f47", shallow: "#1f5a72" },
+      { zenith: "#4a6a9c", horizon: "#d8c8d8", sun: "#ffd8b0", sunIntensity: 1.9, sky: 0.8, fog: "#d0c8d8", exposure: 1.0, waterSky: "#b8b4c4", glint: "#ffd8b0", deep: "#1a5a74", shallow: "#4d9aa4" },
     ];
     const p = palettes[mode % palettes.length]!;
     this.sun.color.set(p.sun);
@@ -140,6 +155,11 @@ export class WorldView {
     this.renderer.toneMappingExposure = p.exposure;
     const hemi = this.scene.children.find((c) => c instanceof HemisphereLight) as HemisphereLight | undefined;
     if (hemi) hemi.intensity = p.sky;
+    // The sea and the (unlit) ocean floor follow the time of day too, or the
+    // water stays noon-blue under a night sky.
+    this.water.setLighting(new Color(p.waterSky), new Color(p.glint), new Color(p.deep), new Color(p.shallow));
+    const dim = Math.min(1, Math.max(0.3, p.sunIntensity / 2.5));
+    this.oceanFloorMaterial.color.copy(this.seaBedColor).multiplyScalar(dim);
   }
 
   /** Applies a detail level: picture sharpness and shadows. */
@@ -178,6 +198,28 @@ export class WorldView {
     this.cameraRig.update(deltaSeconds);
     this.water.update(timeSeconds);
     this.sky.update(timeSeconds);
+    this.followShadowCamera();
+  }
+
+  /**
+   * Recentres the sun's shadow frustum on the camera's ground point, snapped
+   * to shadow texels so the shadows do not crawl as the camera moves.
+   */
+  private followShadowCamera(): void {
+    const target = this.cameraRig.targetPoint;
+    const texel = (SHADOW_REACH * 2) / Math.max(1, this.sun.shadow.mapSize.x);
+    const snap = (v: number) => Math.round(v / texel) * texel;
+    const focusX = snap(target.x);
+    const focusZ = snap(target.z);
+    if (focusX === this.shadowFocusX && focusZ === this.shadowFocusZ) return;
+    this.shadowFocusX = focusX;
+    this.shadowFocusZ = focusZ;
+    this.sun.target.position.set(focusX, 0, focusZ);
+    this.sun.position.set(
+      focusX + this.sunDirection.x * SHADOW_DISTANCE,
+      this.sunDirection.y * SHADOW_DISTANCE,
+      focusZ + this.sunDirection.z * SHADOW_DISTANCE,
+    );
   }
 
   /** Draws the world. */
