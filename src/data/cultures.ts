@@ -4,7 +4,7 @@
  * culture is added by filling in its data files and its entry here.
  */
 
-export type CultureId = "greek" | "egyptian" | "norse" | "atlantean";
+export type CultureId = "greek" | "egyptian" | "norse" | "atlantean" | "chinese" | "japanese" | "aztec";
 
 export interface Culture {
   readonly id: CultureId;
@@ -27,7 +27,7 @@ export interface Culture {
   /** Starting units besides the Town Center (nomad mode adds no Town Center). */
   readonly startUnits: readonly { defId: string; count: number }[];
   /** Terrain theme used when a map does not fix one. */
-  readonly terrainTheme: "greek" | "egyptian" | "norse" | "atlantean";
+  readonly terrainTheme: "greek" | "egyptian" | "norse" | "atlantean" | "chinese" | "japanese" | "aztec";
 }
 
 export const CULTURES: readonly Culture[] = [
@@ -87,6 +87,8 @@ export const CULTURES: readonly Culture[] = [
       "egyptian-gate",
       "egyptian-tower",
       "egyptian-dock",
+      "egyptian-migdol",
+      "egyptian-armory",
       "egyptian-wonder",
     ],
     favorSource: "monuments",
@@ -118,6 +120,8 @@ export const CULTURES: readonly Culture[] = [
       "norse-gate",
       "norse-tower",
       "norse-dock",
+      "norse-hill-fort",
+      "norse-longhouse",
       "norse-wonder",
     ],
     favorSource: "battle",
@@ -150,12 +154,107 @@ export const CULTURES: readonly Culture[] = [
       "atlantean-gate",
       "atlantean-tower",
       "atlantean-dock",
+      "atlantean-manor",
+      "atlantean-palace",
       "atlantean-wonder",
     ],
     favorSource: "temple",
     majorGods: ["kronos", "gaia", "oranos"],
     startUnits: [{ defId: "atlantean-citizen", count: 4 }, { defId: "atlantean-kataskopos", count: 1 }],
     terrainTheme: "atlantean",
+  },
+  {
+    id: "chinese",
+    name: "Chinese",
+    description: "The fifth pantheon: peasants pray at Ancestor Shrines for favour; repeating crossbows, halberdiers and dragon-myth units.",
+    prefix: "chinese-",
+    workers: ["chinese-peasant"],
+    scout: "chinese-scout",
+    townCenter: "chinese-town-center",
+    buildMenu: [
+      "chinese-town-center",
+      "chinese-house",
+      "chinese-granary",
+      "chinese-storehouse",
+      "chinese-farm",
+      "chinese-market",
+      "chinese-barracks",
+      "chinese-stable",
+      "chinese-siege-workshop",
+      "chinese-temple",
+      "chinese-mythic-building",
+      "chinese-wall",
+      "chinese-gate",
+      "chinese-tower",
+      "chinese-dock",
+      "chinese-wonder",
+    ],
+    favorSource: "temple",
+    majorGods: ["zhulong", "shennong", "sun-wukong"],
+    startUnits: [{ defId: "chinese-peasant", count: 4 }, { defId: "chinese-scout", count: 1 }],
+    terrainTheme: "chinese",
+  },
+  {
+    id: "japanese",
+    name: "Japanese",
+    description: "Shrines catch favour from prayer; samurai, yumi archers and kami myth units under Amaterasu's sun.",
+    prefix: "japanese-",
+    workers: ["japanese-peasant"],
+    scout: "japanese-scout",
+    townCenter: "japanese-town-center",
+    buildMenu: [
+      "japanese-town-center",
+      "japanese-house",
+      "japanese-granary",
+      "japanese-storehouse",
+      "japanese-farm",
+      "japanese-market",
+      "japanese-barracks",
+      "japanese-stable",
+      "japanese-siege-workshop",
+      "japanese-temple",
+      "japanese-mythic-building",
+      "japanese-wall",
+      "japanese-gate",
+      "japanese-tower",
+      "japanese-dock",
+      "japanese-wonder",
+    ],
+    favorSource: "temple",
+    majorGods: ["amaterasu", "tsukuyomi", "susanoo"],
+    startUnits: [{ defId: "japanese-peasant", count: 4 }, { defId: "japanese-scout", count: 1 }],
+    terrainTheme: "japanese",
+  },
+  {
+    id: "aztec",
+    name: "Aztec",
+    description: "Favour earned in battle; jaguar and eagle warriors, obsidian blades and the gods of Mictlan.",
+    prefix: "aztec-",
+    workers: ["aztec-worker"],
+    scout: "aztec-scout",
+    townCenter: "aztec-town-center",
+    buildMenu: [
+      "aztec-town-center",
+      "aztec-house",
+      "aztec-granary",
+      "aztec-storehouse",
+      "aztec-farm",
+      "aztec-market",
+      "aztec-barracks",
+      "aztec-stable",
+      "aztec-siege-workshop",
+      "aztec-temple",
+      "aztec-mythic-building",
+      "aztec-wall",
+      "aztec-gate",
+      "aztec-tower",
+      "aztec-dock",
+      "aztec-wonder",
+    ],
+    favorSource: "battle",
+    majorGods: ["quetzalcoatl", "huitzilopochtli", "tlaloc"],
+    startUnits: [{ defId: "aztec-worker", count: 4 }, { defId: "aztec-scout", count: 1 }],
+    terrainTheme: "aztec",
   },
 ];
 

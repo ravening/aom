@@ -90,6 +90,15 @@ export const MAJOR_GODS: readonly MajorGod[] = [
   { id: "kronos", name: "Kronos", culture: "atlantean", power: "shockwave", description: "A free Titan over time; stronger defensive buildings.", bonus: { buildingDamageTakenMultiplier: 0.85 } },
   { id: "gaia", name: "Gaia", culture: "atlantean", power: "gaia-forest", description: "Myth units regenerate.", bonus: { mythRegenPerSecond: 0.8 } },
   { id: "oranos", name: "Oranos", culture: "atlantean", power: "deconstruct", description: "Buildings cost less; Titan gate charges faster.", bonus: { buildingCostMultiplier: 0.9 } },
+  { id: "zhulong", name: "Zhulong", culture: "chinese", power: "meteor", description: "Favor flows faster from Ancestor Shrines; myth units are tougher.", bonus: { favorMultiplier: 1.2, mythDamageTakenMultiplier: 0.9 } },
+  { id: "shennong", name: "Shennong", culture: "chinese", power: "prosperity", description: "Farms and hunting yield far more; a bountiful harvest god.", bonus: { farmGatherMultiplier: 1.3, huntGatherMultiplier: 1.15 } },
+  { id: "sun-wukong", name: "Sun Wukong", culture: "chinese", power: "ancestors", description: "Heroes cost less and soldiers mend in the field; the Monkey King's army multiplies.", bonus: { heroCostMultiplier: 0.85, soldierRegenPerSecond: 0.4 } },
+  { id: "amaterasu", name: "Amaterasu", culture: "japanese", power: "eclipse", description: "Favor flows faster at shrines; soldiers mend under the sun goddess's gaze.", bonus: { favorMultiplier: 1.2, soldierRegenPerSecond: 0.4 } },
+  { id: "tsukuyomi", name: "Tsukuyomi", culture: "japanese", power: "vision", description: "Archers and towers reach further under the moon god's eye.", bonus: { archerRangeBonus: 1, towerRangeBonus: 1 } },
+  { id: "susanoo", name: "Susanoo", culture: "japanese", power: "tornado", description: "Infantry march faster and wreck buildings; the storm god's temper.", bonus: { infantrySpeedMultiplier: 1.1, infantryVsBuildingsMultiplier: 1.4 } },
+  { id: "quetzalcoatl", name: "Quetzalcoatl", culture: "aztec", power: "walking-woods", description: "Soldiers mend in the field and favour comes easier; the feathered serpent's wind.", bonus: { favorMultiplier: 1.15, soldierRegenPerSecond: 0.4 } },
+  { id: "huitzilopochtli", name: "Huitzilopochtli", culture: "aztec", power: "meteor", description: "Infantry wreck buildings and military buildings cost less; the hummingbird of war.", bonus: { infantryVsBuildingsMultiplier: 1.4, militaryBuildingCostMultiplier: 0.9 } },
+  { id: "tlaloc", name: "Tlaloc", culture: "aztec", power: "rain", description: "Farms yield more and towers reach further; the rain god's bounty.", bonus: { farmGatherMultiplier: 1.25, towerRangeBonus: 1 } },
 ];
 
 /** The mechanical bonuses of a major god (empty when the id is unknown). */
@@ -102,11 +111,11 @@ export const MINOR_GODS: readonly MinorGod[] = [
   { id: "hermes", name: "Hermes", culture: "greek", age: "classical", offeredTo: ["zeus", "poseidon"], mythUnits: ["centaur"], power: "ceasefire", description: "Cavalry. Power: Ceasefire — no fighting for 30 seconds." },
   { id: "ares", name: "Ares", culture: "greek", age: "classical", offeredTo: ["hades", "poseidon"], mythUnits: ["cyclops"], power: "pestilence", description: "Foot soldiers. Power: Pestilence — enemy buildings train slower and cannot attack." },
   { id: "apollo", name: "Apollo", culture: "greek", age: "heroic", offeredTo: ["zeus", "hades"], mythUnits: ["manticore"], power: "underworld-passage", description: "Archers, vision. Power: Underworld Passage — two linked portals." },
-  { id: "dionysus", name: "Dionysus", culture: "greek", age: "heroic", offeredTo: ["zeus", "poseidon"], mythUnits: ["hydra"], power: "bronze", description: "Health, cavalry. Power: Bronze — troops take less damage." },
+  { id: "dionysus", name: "Dionysus", culture: "greek", age: "heroic", offeredTo: ["zeus", "poseidon"], mythUnits: ["hydra", "satyr"], power: "bronze", description: "Health, cavalry. Power: Bronze — troops take less damage." },
   { id: "aphrodite", name: "Aphrodite", culture: "greek", age: "heroic", offeredTo: ["hades", "poseidon"], mythUnits: ["nemean-lion"], power: "curse", description: "Villagers. Power: Curse — enemy units turn into pigs." },
-  { id: "hera", name: "Hera", culture: "greek", age: "mythic", offeredTo: ["zeus"], mythUnits: ["medusa", "carcinos"], power: "lightning-storm", description: "Myth units. Power: Lightning Storm — many lightning strikes over an area." },
+  { id: "hera", name: "Hera", culture: "greek", age: "mythic", offeredTo: ["zeus"], mythUnits: ["medusa", "carcinos", "erinys"], power: "lightning-storm", description: "Myth units. Power: Lightning Storm — many lightning strikes over an area." },
   { id: "hephaestus", name: "Hephaestus", culture: "greek", age: "mythic", offeredTo: ["zeus", "hades", "poseidon"], mythUnits: ["colossus"], power: "plenty", description: "Armory, unique units. Power: Plenty — a vault that produces resources." },
-  { id: "artemis", name: "Artemis", culture: "greek", age: "mythic", offeredTo: ["hades", "poseidon"], mythUnits: ["chimera"], power: "earthquake", description: "Archers, heroes. Power: Earthquake — the ground cracks and buildings crumble." },
+  { id: "artemis", name: "Artemis", culture: "greek", age: "mythic", offeredTo: ["hades", "poseidon"], mythUnits: ["chimera", "stymphalian-bird"], power: "earthquake", description: "Archers, heroes. Power: Earthquake — the ground cracks and buildings crumble." },
   // ---- Egyptian minor gods ----
   { id: "bast", name: "Bast", culture: "egyptian", age: "classical", offeredTo: ["ra", "isis"], mythUnits: ["sphinx"], power: "eclipse", description: "Laborers. Power: Eclipse — darkness that strengthens myth units." },
   { id: "ptah", name: "Ptah", culture: "egyptian", age: "classical", offeredTo: ["ra", "set"], mythUnits: ["wadjet"], power: "shifting-sands", description: "Technologies. Power: Shifting Sands — teleports own units." },
@@ -115,7 +124,7 @@ export const MINOR_GODS: readonly MinorGod[] = [
   { id: "sekhmet", name: "Sekhmet", culture: "egyptian", age: "heroic", offeredTo: ["ra", "set"], mythUnits: ["scarab"], power: "citadel", description: "Ranged and siege. Power: Citadel — strengthens the Town Center." },
   { id: "nephthys", name: "Nephthys", culture: "egyptian", age: "heroic", offeredTo: ["isis", "set"], mythUnits: ["scorpion-man"], power: "ancestors", description: "Pharaoh, Priests. Power: Ancestors — raises mummies." },
   { id: "osiris", name: "Osiris", culture: "egyptian", age: "mythic", offeredTo: ["ra", "isis"], mythUnits: ["mummy"], power: "son-of-osiris", description: "Pharaohs. Power: Son of Osiris — transforms the Pharaoh." },
-  { id: "horus", name: "Horus", culture: "egyptian", age: "mythic", offeredTo: ["ra", "set"], mythUnits: ["avenger"], power: "tornado", description: "Infantry. Power: Tornado — a spinning funnel of destruction." },
+  { id: "horus", name: "Horus", culture: "egyptian", age: "mythic", offeredTo: ["ra", "set"], mythUnits: ["avenger", "roc"], power: "tornado", description: "Infantry. Power: Tornado — a spinning funnel of destruction." },
   { id: "thoth", name: "Thoth", culture: "egyptian", age: "mythic", offeredTo: ["isis", "set"], mythUnits: ["phoenix"], power: "meteor", description: "War elephants. Power: Meteor — burning rocks from the sky." },
   // ---- Norse minor gods ----
   { id: "freyja", name: "Freyja", culture: "norse", age: "classical", offeredTo: ["thor", "odin"], mythUnits: ["valkyrie"], power: "forest-fire", description: "Cavalry, heroes. Power: Forest Fire — trees burn and spread." },
@@ -125,7 +134,7 @@ export const MINOR_GODS: readonly MinorGod[] = [
   { id: "njord", name: "Njord", culture: "norse", age: "heroic", offeredTo: ["odin", "loki"], mythUnits: ["mountain-giant"], power: "walking-woods", description: "Cavalry. Power: Walking Woods — trees come alive." },
   { id: "bragi", name: "Bragi", culture: "norse", age: "heroic", offeredTo: ["thor", "loki"], mythUnits: ["battle-boar"], power: "flaming-weapons", description: "Myth units, favor. Power: Flaming Weapons — more damage." },
   { id: "baldr", name: "Baldr", culture: "norse", age: "mythic", offeredTo: ["thor", "odin"], mythUnits: ["fire-giant"], power: "ragnarok", description: "Siege. Power: Ragnarok — workers become heroes." },
-  { id: "hel", name: "Hel", culture: "norse", age: "mythic", offeredTo: ["loki"], mythUnits: ["frost-giant", "mountain-giant", "fire-giant"], power: "nidhogg", description: "Myth units. Power: Nidhogg — summons a dragon." },
+  { id: "hel", name: "Hel", culture: "norse", age: "mythic", offeredTo: ["loki"], mythUnits: ["frost-giant", "mountain-giant", "fire-giant", "stalker"], power: "nidhogg", description: "Myth units. Power: Nidhogg — summons a dragon." },
   { id: "tyr", name: "Tyr", culture: "norse", age: "mythic", offeredTo: ["thor", "odin", "loki"], mythUnits: ["fenris-wolf"], power: "fimbulwinter", description: "Infantry. Power: Fimbulwinter — wolves attack enemy towns." },
   // ---- Atlantean minor gods ----
   { id: "leto", name: "Leto", culture: "atlantean", age: "classical", offeredTo: ["kronos", "gaia"], mythUnits: ["automaton"], power: "spider-lair", description: "Workers. Power: Spider Lair — eggs hatch into hunters." },
@@ -137,6 +146,36 @@ export const MINOR_GODS: readonly MinorGod[] = [
   { id: "atlas", name: "Atlas", culture: "atlantean", age: "mythic", offeredTo: ["kronos", "gaia"], mythUnits: ["promethean"], power: "implode", description: "Military. Power: Implode — a crushing vacuum." },
   { id: "helios", name: "Helios", culture: "atlantean", age: "mythic", offeredTo: ["kronos", "oranos"], mythUnits: ["promethean"], power: "vortex", description: "Sun. Power: Vortex — whirl your army across the map." },
   { id: "hekate", name: "Hekate", culture: "atlantean", age: "mythic", offeredTo: ["gaia", "oranos"], mythUnits: ["titan"], power: "tartarian-gate", description: "Underworld. Power: Tartarian Gate — myth units pour forth." },
+  // ---- Chinese minor gods ----
+  { id: "nuwa", name: "Nuwa", culture: "chinese", age: "classical", offeredTo: ["zhulong", "shennong"], mythUnits: ["pixiu"], power: "vision", description: "Creation. Power: Vision — see the whole map." },
+  { id: "xiwangmu", name: "Xiwangmu", culture: "chinese", age: "classical", offeredTo: ["shennong", "sun-wukong"], mythUnits: ["jiangshi"], power: "curse", description: "Longevity. Power: Curse — enemy units turn into pigs." },
+  { id: "guanyin", name: "Guanyin", culture: "chinese", age: "classical", offeredTo: ["zhulong", "sun-wukong"], mythUnits: ["qilin"], power: "restoration", description: "Mercy. Power: Restoration — heals an area." },
+  { id: "nezha", name: "Nezha", culture: "chinese", age: "heroic", offeredTo: ["zhulong", "shennong"], mythUnits: ["yazi"], power: "flaming-weapons", description: "Fire. Power: Flaming Weapons — blades burn." },
+  { id: "erlang", name: "Erlang Shen", culture: "chinese", age: "heroic", offeredTo: ["zhulong", "sun-wukong"], mythUnits: ["xiaotian-hound"], power: "spy", description: "Hunting. Power: Spy — a raven scouts the enemy." },
+  { id: "leizhenzi", name: "Leizhenzi", culture: "chinese", age: "heroic", offeredTo: ["shennong", "sun-wukong"], mythUnits: ["leizhenzi"], power: "lightning-storm", description: "Thunder. Power: Lightning Storm — strikes from the sky." },
+  { id: "change", name: "Chang'e", culture: "chinese", age: "mythic", offeredTo: ["shennong", "sun-wukong"], mythUnits: ["fenghuang"], power: "eclipse", description: "Moon. Power: Eclipse — darkness strengthens myth units." },
+  { id: "yuhuang", name: "Yu Huang", culture: "chinese", age: "mythic", offeredTo: ["zhulong", "shennong"], mythUnits: ["zuolong"], power: "tornado", description: "Heaven. Power: Tornado — a funnel of destruction." },
+  { id: "kuafu", name: "Kua Fu", culture: "chinese", age: "mythic", offeredTo: ["zhulong", "sun-wukong"], mythUnits: ["kua-fu"], power: "earthquake", description: "Giants. Power: Earthquake — the ground splits." },
+  // ---- Japanese minor gods ----
+  { id: "inari", name: "Inari", culture: "japanese", age: "classical", offeredTo: ["amaterasu", "tsukuyomi"], mythUnits: ["kitsune"], power: "plenty", description: "Rice and foxfire. Power: Plenty — a vault that produces resources." },
+  { id: "hachiman", name: "Hachiman", culture: "japanese", age: "classical", offeredTo: ["amaterasu", "susanoo"], mythUnits: ["bushi"], power: "flaming-weapons", description: "War. Power: Flaming Weapons — blades burn." },
+  { id: "benzaiten", name: "Benzaiten", culture: "japanese", age: "classical", offeredTo: ["tsukuyomi", "susanoo"], mythUnits: ["kappa"], power: "healing-spring", description: "Water. Power: Healing Spring — heals over time." },
+  { id: "takemikazuchi", name: "Takemikazuchi", culture: "japanese", age: "heroic", offeredTo: ["amaterasu", "susanoo"], mythUnits: ["raijin"], power: "lightning-storm", description: "Thunder. Power: Lightning Storm — strikes from the sky." },
+  { id: "fujin", name: "Fujin", culture: "japanese", age: "heroic", offeredTo: ["tsukuyomi", "susanoo"], mythUnits: ["tengu"], power: "tornado", description: "Wind. Power: Tornado — a funnel of destruction." },
+  { id: "konohana", name: "Konohanasakuya", culture: "japanese", age: "heroic", offeredTo: ["amaterasu", "tsukuyomi"], mythUnits: ["hanasaku"], power: "walking-woods", description: "Blossom. Power: Walking Woods — trees come alive." },
+  { id: "omoikane", name: "Omoikane", culture: "japanese", age: "mythic", offeredTo: ["amaterasu", "tsukuyomi"], mythUnits: ["yamata-orochi"], power: "spy", description: "Wisdom. Power: Spy — a raven scouts the enemy." },
+  { id: "ebisu", name: "Ebisu", culture: "japanese", age: "mythic", offeredTo: ["tsukuyomi", "susanoo"], mythUnits: ["oni"], power: "meteor", description: "Fortune. Power: Meteor — burning rocks from the sky." },
+  { id: "ryujin", name: "Ryujin", culture: "japanese", age: "mythic", offeredTo: ["amaterasu", "susanoo"], mythUnits: ["ryu"], power: "earthquake", description: "Sea dragon king. Power: Earthquake — the ground splits." },
+  // ---- Aztec minor gods ----
+  { id: "xochiquetzal", name: "Xochiquetzal", culture: "aztec", age: "classical", offeredTo: ["quetzalcoatl", "tlaloc"], mythUnits: ["cipactli"], power: "plenty", description: "Flowers. Power: Plenty — a vault that produces resources." },
+  { id: "coyolxauhqui", name: "Coyolxauhqui", culture: "aztec", age: "classical", offeredTo: ["huitzilopochtli", "tlaloc"], mythUnits: ["moon-warrior"], power: "eclipse", description: "Moon. Power: Eclipse — darkness strengthens myth units." },
+  { id: "mayahuel", name: "Mayahuel", culture: "aztec", age: "classical", offeredTo: ["quetzalcoatl", "huitzilopochtli"], mythUnits: ["ahuitzotl"], power: "vision", description: "Maguey. Power: Vision — see the whole map." },
+  { id: "tezcatlipoca", name: "Tezcatlipoca", culture: "aztec", age: "heroic", offeredTo: ["quetzalcoatl", "huitzilopochtli"], mythUnits: ["nahual"], power: "curse", description: "Smoking mirror. Power: Curse — enemy units turn into pigs." },
+  { id: "xolotl", name: "Xolotl", culture: "aztec", age: "heroic", offeredTo: ["quetzalcoatl", "tlaloc"], mythUnits: ["xolotl"], power: "spy", description: "Lightning guide. Power: Spy — a raven scouts the enemy." },
+  { id: "tlazolteotl", name: "Tlazolteotl", culture: "aztec", age: "heroic", offeredTo: ["huitzilopochtli", "tlaloc"], mythUnits: ["tzitzimitl"], power: "restoration", description: "Purification. Power: Restoration — heals an area." },
+  { id: "mictlantecuhtli", name: "Mictlantecuhtli", culture: "aztec", age: "mythic", offeredTo: ["quetzalcoatl", "tlaloc"], mythUnits: ["mictlan-warrior"], power: "ancestors", description: "Lord of the dead. Power: Ancestors — raises an army of shades." },
+  { id: "tonatiuh", name: "Tonatiuh", culture: "aztec", age: "mythic", offeredTo: ["quetzalcoatl", "huitzilopochtli"], mythUnits: ["xiuhcoatl"], power: "meteor", description: "Sun. Power: Meteor — burning rocks from the sky." },
+  { id: "coatlicue", name: "Coatlicue", culture: "aztec", age: "mythic", offeredTo: ["huitzilopochtli", "tlaloc"], mythUnits: ["coatlicue"], power: "earthquake", description: "Earth mother. Power: Earthquake — the ground splits." },
 ];
 
 /** The minor god that brings a myth unit, or null for an ordinary unit. */

@@ -44,6 +44,7 @@
         <div id="settings-panel" class="panel hidden">
           <label>Music <input id="vol-music" type="range" min="0" max="100" value="60" /></label>
           <label>Sound <input id="vol-sound" type="range" min="0" max="100" value="80" /></label>
+          <label class="check-line"><input id="vol-voice" type="checkbox" /> Voice narration (dialogue)</label>
           <label>
             Detail
             <select id="sel-quality">
@@ -237,10 +238,12 @@
                 <button type="button" data-difficulty="moderate">Moderate</button>
                 <button type="button" data-difficulty="hard">Hard</button>
                 <button type="button" data-difficulty="titan">Titan</button>
+                <button type="button" data-difficulty="ludicrous">Ludicrous</button>
               </div>
               <p id="campaign-difficulty-desc" class="hint"></p>
               <div class="campaign-scroll-buttons">
                 <button id="btn-campaign-continue" class="pc-button large" type="button">Continue</button>
+                <button id="btn-compendium" class="pc-button large" type="button">Compendium</button>
                 <button id="btn-campaign-back" class="pc-button large" type="button">Back</button>
               </div>
             </aside>
@@ -269,6 +272,16 @@
           <div class="menu-buttons row">
             <button id="btn-briefing-start" class="pc-button large" type="button">Start mission</button>
             <button id="btn-briefing-back" class="pc-button" type="button">Back</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="compendium-screen" class="overlay hidden">
+        <div class="god-choice-card wide parchment-card compendium-card">
+          <h2 id="compendium-title">Compendium</h2>
+          <div id="compendium-entries" class="compendium-entries"></div>
+          <div class="menu-buttons row">
+            <button id="btn-compendium-close" class="pc-button large" type="button">Close</button>
           </div>
         </div>
       </div>
@@ -372,6 +385,9 @@
                 <option value="spawnUnit">Spawn unit</option>
                 <option value="giveResources">Give resources</option>
                 <option value="moveCamera">Move camera</option>
+                <option value="cameraTrack">Camera track</option>
+                <option value="playerSwitch">Switch player (betrayal)</option>
+                <option value="transformUnit">Transform unit (reveal)</option>
                 <option value="winPlayer">Player wins</option>
                 <option value="losePlayer">Player loses</option>
               </select></label>

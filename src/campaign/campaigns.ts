@@ -4,7 +4,7 @@
  */
 import { ACT_NAMES, MISSIONS, type Mission } from "./missions";
 import { FALL_OF_THE_TRIDENT } from "./fot";
-import { GOLDEN_GIFT, LEARN_TO_PLAY, NEW_ATLANTIS } from "./extra-campaigns";
+import { GOLDEN_GIFT, HEAVENLY_SPEAR, LEARN_TO_PLAY, NEW_ATLANTIS, OBSIDIAN_MIRROR, PILLARS_OF_THE_GODS, TALE_OF_THE_DRAGON } from "./extra-campaigns";
 
 export interface CampaignDef {
   readonly id: string;
@@ -49,6 +49,34 @@ export const CAMPAIGNS: readonly CampaignDef[] = [
     subtitle: "Three short lessons: harvest, soldiers, and the gifts of the gods.",
     actNames: ["Lessons"],
     missions: LEARN_TO_PLAY,
+  },
+  {
+    id: "tale-of-the-dragon",
+    title: "Tale of the Dragon",
+    subtitle: "General Shen Wei against the waking of Zhulong, the torch dragon.",
+    actNames: ["The River Valley", "Trials of Kunlun", "The Dragon's Rest"],
+    missions: TALE_OF_THE_DRAGON,
+  },
+  {
+    id: "pillars-of-the-gods",
+    title: "Pillars of the Gods",
+    subtitle: "Nine pillars between the worlds — and champions of every pantheon to hold them.",
+    actNames: ["The First Pillars", "The War Widens", "The Last Dawn"],
+    missions: PILLARS_OF_THE_GODS,
+  },
+  {
+    id: "heavenly-spear",
+    title: "Heavenly Spear",
+    subtitle: "Yasuko throws the spear of Amaterasu back at the storm that invades her islands.",
+    actNames: ["The Spear's Flight", "Storms and Shrines", "The Heavenly Dawn"],
+    missions: HEAVENLY_SPEAR,
+  },
+  {
+    id: "obsidian-mirror",
+    title: "Obsidian Mirror",
+    subtitle: "Itzli defends the lake cities when steel strangers come over the water.",
+    actNames: ["The Mirror's Edge", "War of the Skulls", "Dawn over the Lake"],
+    missions: OBSIDIAN_MIRROR,
   },
 ];
 

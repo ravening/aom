@@ -94,7 +94,7 @@ export class ComputerPlayer {
 
     // Greek computer players pray: while favour runs low, a couple of spare
     // villagers worship at the Temple instead of gathering.
-    if (player.culture === "greek" && player.resources.favor < 60) {
+    if ((player.culture === "greek" || player.culture === "chinese" || player.culture === "japanese") && player.resources.favor < 60) {
       const temple = world.buildings.find(
         (b) => b.alive && b.complete && b.owner === this.playerId && b.def.id.endsWith("-temple"),
       );

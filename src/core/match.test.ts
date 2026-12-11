@@ -25,6 +25,18 @@ describe("cheat codes", () => {
   });
 });
 
+describe("regicide mode", () => {
+  it("spawns a king for every player", () => {
+    const setup = twoPlayer("acropolis", 7);
+    setup.mode = "regicide";
+    const match = buildMatch(setup);
+    for (const id of [0, 1]) {
+      const king = match.world.units.find((u) => u.owner === id && u.def.id === "king");
+      expect(king, `player ${id} king`).toBeTruthy();
+    }
+  });
+});
+
 describe("starting town placement", () => {
   it("puts two-player towns at opposite ends on Acropolis", () => {
     for (const seed of [7, 42, 1234, 2024]) {

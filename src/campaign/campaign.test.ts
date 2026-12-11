@@ -76,6 +76,10 @@ describe("campaign shelf", () => {
       "golden-gift": 4,
       "new-atlantis": 12,
       "learn-to-play": 3,
+      "tale-of-the-dragon": 9,
+      "pillars-of-the-gods": 9,
+      "heavenly-spear": 12,
+      "obsidian-mirror": 12,
     });
     for (const camp of CAMPAIGNS) {
       const maxAct = Math.max(...camp.missions.map((m) => m.act));
@@ -83,6 +87,8 @@ describe("campaign shelf", () => {
       for (const m of camp.missions) {
         expect(() => mapDef(m.mapId), `${camp.id}/${m.id} map`).not.toThrow();
         expect(majorGod(m.majorGod).culture, `${camp.id}/${m.id} god culture`).toBe(m.culture);
+        const enemyGod = m.enemyGod;
+        if (enemyGod) expect(() => majorGod(enemyGod), `${camp.id}/${m.id} enemy god`).not.toThrow();
         for (const hero of m.startHeroes ?? []) expect(() => unitDef(hero), `${m.id} hero ${hero}`).not.toThrow();
         for (const boss of m.enemyBosses ?? []) expect(() => unitDef(boss.defId), `${m.id} boss`).not.toThrow();
         for (const tier of m.waveTiers ?? []) for (const defId of tier) expect(() => unitDef(defId)).not.toThrow();
@@ -90,6 +96,20 @@ describe("campaign shelf", () => {
         expect(m.objectives.length, `${m.id} objectives`).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("records per-difficulty completion when the final mission is won", () => {
+    const c = new Campaign();
+    c.prepareMission(19);
+    c.beginMission({
+      showLine: (_s, _t, onNext) => onNext(),
+      hideDialogue: () => {},
+      onMissionEnd: () => {},
+      setObjectives: () => {},
+    });
+    c.onVictory(true);
+    expect(c.completedDifficulties("claw-gate")).toContain("moderate");
+    expect(c.completedDifficulties("fall-of-the-trident")).toEqual([]);
   });
 
   it("hero-only role-play missions start with a party and no economy", () => {

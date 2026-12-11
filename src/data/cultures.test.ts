@@ -9,8 +9,8 @@ import { buildBuildingModels } from "../render/models/buildings";
 import { AGES } from "../sim/world";
 
 describe("culture data integrity", () => {
-  it("has four cultures with working data", () => {
-    expect(allCultures().map((c) => c.id).sort()).toEqual(["atlantean", "egyptian", "greek", "norse"]);
+  it("has seven cultures with working data", () => {
+    expect(allCultures().map((c) => c.id).sort()).toEqual(["atlantean", "aztec", "chinese", "egyptian", "greek", "japanese", "norse"]);
     for (const c of allCultures()) {
       expect(buildingDef(c.townCenter).roles).toContain("settlement");
       for (const w of c.workers) expect(() => unitDef(w)).not.toThrow();

@@ -118,6 +118,52 @@ describe("scenario triggers", () => {
     expect(world.triggerEvents).toContainEqual({ kind: "win", owner: 0 });
   });
 
+  it("playerSwitch turns a detachment to the other side (betrayal)", () => {
+    const world = flatWorld();
+    const turncoat = world.spawn("norse-berserk", 0, -5, 0);
+    const loyal = world.spawn("greek-hoplite", 0, -5, 3);
+    world.triggers = [
+      {
+        id: "betray",
+        once: true,
+        condition: { type: "timer", afterSeconds: 1 },
+        actions: [{ type: "playerSwitch", fromOwner: 0, toOwner: 1, defId: "norse-berserk" }],
+      },
+    ];
+    run(world, 2);
+    expect(turncoat.owner).toBe(1);
+    expect(loyal.owner).toBe(0);
+  });
+
+  it("transformUnit reveals a unit in its true form", () => {
+    const world = flatWorld();
+    const skult = world.spawn("norse-hersir", 1, 3, 0);
+    world.triggers = [
+      {
+        id: "reveal",
+        once: true,
+        condition: { type: "timer", afterSeconds: 1 },
+        actions: [{ type: "transformUnit", fromDefId: "norse-hersir", toDefId: "stalker", owner: 1 }],
+      },
+    ];
+    run(world, 2);
+    expect(skult.def.id).toBe("stalker");
+  });
+
+  it("cameraTrack emits its authored points", () => {
+    const world = flatWorld();
+    world.triggers = [
+      {
+        id: "cam",
+        once: true,
+        condition: { type: "timer", afterSeconds: 1 },
+        actions: [{ type: "cameraTrack", points: [{ x: 1, z: 2 }, { x: 3, z: 4 }] }],
+      },
+    ];
+    run(world, 2);
+    expect(world.triggerEvents).toContainEqual({ kind: "cameraTrack", points: [{ x: 1, z: 2 }, { x: 3, z: 4 }] });
+  });
+
   it("trigger definitions round-trip through JSON (save format)", () => {
     const defs: TriggerDef[] = [
       {

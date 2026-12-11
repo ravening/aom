@@ -185,4 +185,29 @@ export const ATLANTEAN_UNITS: readonly UnitDef[] = [
     counters: { building: 4, ship: 1.5 },
     cost: { wood: 200, gold: 120 }, trainTime: 36, trainsAt: "atlantean-dock", minAge: "heroic", model: "juggernaut",
   },
+  // The Oracle's scouting earns favour; Murmillo and Soldier are the
+  // Citizen's trained-up fighting forms in the Classical and Heroic ages.
+  {
+    id: "atlantean-oracle", name: "Oracle", role: "scout", unitClass: "scout",
+    speed: 5.0, radius: 0.55, hitPoints: 120, sight: 13,
+    attack: { damage: 6, type: "hack", range: 1.2, rate: 1.5 },
+    armor: { hack: 0, pierce: 2, crush: 0 },
+    cost: { food: 60, favor: 5 }, trainTime: 18, trainsAt: "atlantean-town-center", minAge: "classical", model: "scout",
+  },
+  {
+    id: "atlantean-murmillo", name: "Murmillo", role: "soldier", unitClass: "infantry",
+    speed: 4.1, radius: 0.55, hitPoints: 160, sight: 5,
+    attack: { damage: 16, type: "hack", range: 1.4, rate: 1.7 },
+    armor: { hack: 5, pierce: 3, crush: 1 },
+    counters: { infantry: 1.5, cavalry: 1.2 },
+    cost: { food: 60, gold: 40 }, trainTime: 15, trainsAt: "atlantean-barracks", minAge: "classical", model: "lancer",
+  },
+  {
+    id: "atlantean-soldier", name: "Soldier", role: "soldier", unitClass: "infantry",
+    speed: 4.2, radius: 0.55, hitPoints: 230, sight: 5,
+    attack: { damage: 20, type: "pierce", range: 1.5, rate: 1.8 },
+    armor: { hack: 6, pierce: 4, crush: 1 },
+    counters: { infantry: 1.5, cavalry: 1.5 },
+    cost: { food: 80, gold: 60 }, trainTime: 20, trainsAt: "atlantean-barracks", minAge: "heroic", model: "lancer",
+  },
 ];

@@ -379,6 +379,9 @@ export function createEditor(): EditorUi {
     spawnUnit: { nums: ["Owner", "X", "Z", ""], text: "", text2: "Unit def id" },
     giveResources: { nums: ["Owner", "Food", "Wood", "Gold"], text: "", text2: "" },
     moveCamera: { nums: ["X", "Z", "", ""], text: "", text2: "" },
+    cameraTrack: { nums: ["", "", "", ""], text: "Points x,z;x,z", text2: "" },
+    playerSwitch: { nums: ["From owner", "To owner", "", ""], text: "", text2: "Unit def id" },
+    transformUnit: { nums: ["Owner (-1 any)", "", "", ""], text: "To def id", text2: "From def id" },
     winPlayer: { nums: ["Owner", "", "", ""], text: "", text2: "" },
     losePlayer: { nums: ["Owner", "", "", ""], text: "", text2: "" },
   };
@@ -393,7 +396,7 @@ export function createEditor(): EditorUi {
     });
     trigTextLabel.textContent = actLabels.text || "Text";
     trigTextRow.classList.toggle("hidden", actLabels.text === "");
-    trigText2Label.textContent = actLabels.text2 === "Unit def id" ? "Unit def id" : "Speaker / killed def";
+    trigText2Label.textContent = actLabels.text2 === "Unit def id" ? "Unit def id" : actLabels.text2 || "Speaker / killed def";
     trigText2Row.classList.toggle("hidden", actLabels.text2 === "");
   }
 
@@ -450,6 +453,31 @@ export function createEditor(): EditorUi {
         break;
       case "moveCamera":
         action = { type: "moveCamera", x: n1 ?? 0, z: n2 ?? 0 };
+        break;
+      case "cameraTrack": {
+        const points = text
+          .split(";")
+          .map((part) => part.split(",").map((v) => Number(v.trim())))
+          .filter((p) => p.length === 2 && p.every(Number.isFinite))
+          .map(([x, z]) => ({ x: x!, z: z! }));
+        action = { type: "cameraTrack", points: points.length > 0 ? points : [{ x: n1 ?? 0, z: n2 ?? 0 }] };
+        break;
+      }
+      case "playerSwitch":
+        action = {
+          type: "playerSwitch",
+          fromOwner: n1 ?? 1,
+          toOwner: n2 ?? 0,
+          ...(text2 ? { defId: text2 } : {}),
+        };
+        break;
+      case "transformUnit":
+        action = {
+          type: "transformUnit",
+          fromDefId: text2 || "greek-jason",
+          toDefId: text || "greek-ajax",
+          ...(n1 !== undefined && n1 >= 0 ? { owner: n1 } : {}),
+        };
         break;
       case "winPlayer":
         action = { type: "winPlayer", owner: n1 ?? 0 };

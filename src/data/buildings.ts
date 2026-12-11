@@ -56,6 +56,9 @@ export interface BuildingDef {
 import { EGYPTIAN_BUILDINGS } from "./buildings-egyptian";
 import { NORSE_BUILDINGS } from "./buildings-norse";
 import { ATLANTEAN_BUILDINGS } from "./buildings-atlantean";
+import { CHINESE_BUILDINGS } from "./buildings-chinese";
+import { JAPANESE_BUILDINGS } from "./buildings-japanese";
+import { AZTEC_BUILDINGS } from "./buildings-aztec";
 
 const BUILDING_DEFS: readonly BuildingDef[] = [
   {
@@ -143,7 +146,7 @@ const BUILDING_DEFS: readonly BuildingDef[] = [
     hitPoints: 1200,
     radius: 2.0,
     roles: ["production", "military"],
-    trains: ["greek-hoplite", "greek-toxotes", "greek-hippeus"],
+    trains: ["greek-hoplite", "greek-toxotes", "greek-hippeus", "greek-prodromos", "greek-peltast", "greek-gastraphet"],
     armor: { hack: 0, pierce: 0, crush: 10 },
     model: "barracks",
   },
@@ -190,6 +193,9 @@ const BUILDING_DEFS: readonly BuildingDef[] = [
       "medusa",
       "colossus",
       "chimera",
+      "satyr",
+      "stymphalian-bird",
+      "erinys",
     ],
     armor: { hack: 0, pierce: 0, crush: 8 },
     model: "temple",
@@ -229,7 +235,7 @@ const BUILDING_DEFS: readonly BuildingDef[] = [
     radius: 2.2,
     roles: ["dropOff", "production", "military"],
     accepts: ["food", "gold"],
-    trains: ["greek-fishing-ship", "greek-transport", "greek-trireme", "greek-pentekonter", "greek-juggernaut"],
+    trains: ["greek-fishing-ship", "greek-transport", "greek-trireme", "greek-pentekonter", "greek-juggernaut", "greek-fire-ship"],
     needsShore: true,
     armor: { hack: 0, pierce: 0, crush: 10 },
     model: "dock",
@@ -249,6 +255,9 @@ const BUILDING_DEFS: readonly BuildingDef[] = [
   ...EGYPTIAN_BUILDINGS,
   ...NORSE_BUILDINGS,
   ...ATLANTEAN_BUILDINGS,
+  ...CHINESE_BUILDINGS,
+  ...JAPANESE_BUILDINGS,
+  ...AZTEC_BUILDINGS,
 ];
 
 const BY_ID = new Map(BUILDING_DEFS.map((def) => [def.id, def]));

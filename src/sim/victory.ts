@@ -20,6 +20,8 @@ export interface VictorySaveState {
   suddenSeen?: number[];
   captureHold?: [number, number][];
   hillHold?: [number, number][];
+  kingSeen?: number[];
+  kingDefeated?: number[];
 }
 
 /** Seconds a player must hold the settlement share for the Settlement victory. */
@@ -53,6 +55,9 @@ export class VictoryTracker {
   /** King of the Hill: the centre settlement and its hold times. */
   private hillSpot: Settlement | null = null;
   private readonly hillHold = new Map<number, number>();
+  /** Regicide: kings seen alive, and players whose king has fallen. */
+  private readonly kingSeen = new Set<number>();
+  private readonly kingDefeated = new Set<number>();
   private done = false;
 
   constructor(setup: GameSetup) {
@@ -76,6 +81,8 @@ export class VictoryTracker {
       suddenSeen: [...this.suddenSeen],
       captureHold: [...this.captureHold.entries()],
       hillHold: [...this.hillHold.entries()],
+      kingSeen: [...this.kingSeen],
+      kingDefeated: [...this.kingDefeated],
     };
   }
 
@@ -91,6 +98,10 @@ export class VictoryTracker {
     for (const [player, seconds] of state.captureHold ?? []) this.captureHold.set(player, seconds);
     this.hillHold.clear();
     for (const [player, seconds] of state.hillHold ?? []) this.hillHold.set(player, seconds);
+    this.kingSeen.clear();
+    for (const player of state.kingSeen ?? []) this.kingSeen.add(player);
+    this.kingDefeated.clear();
+    for (const player of state.kingDefeated ?? []) this.kingDefeated.add(player);
   }
 
   /** Steps the conditions. Returns events (a win at most once). */
@@ -269,6 +280,32 @@ export class VictoryTracker {
       }
     }
 
+    if (this.setup.mode === "regicide") {
+      for (const player of world.players) {
+        const king = world.units.find((u) => u.owner === player.id && u.def.id === "king" && u.alive);
+        if (king) {
+          this.kingSeen.add(player.id);
+          continue;
+        }
+        if (!this.kingSeen.has(player.id) || this.kingDefeated.has(player.id)) continue;
+        this.kingDefeated.add(player.id);
+        events.push({
+          type: "enemy-defeated",
+          player: player.id,
+          message: `${player.name}'s King has fallen. Regicide!`,
+        });
+      }
+      const others = world.players.filter((p) => p.id !== 0);
+      if (this.kingDefeated.has(0)) {
+        const survivor = others.find((p) => !this.kingDefeated.has(p.id));
+        if (survivor) {
+          events.push({ type: "win", player: survivor.id, message: "Your King has fallen. Regicide!" });
+        }
+      } else if (others.length > 0 && others.every((p) => this.kingDefeated.has(p.id))) {
+        events.push({ type: "win", player: 0, message: "Every enemy King has fallen. Regicide!" });
+      }
+    }
+
     if (conditions.includes("timelimit")) {
       this.timeRemaining -= dt;
       if (this.timeRemaining <= 0) {
@@ -347,5 +384,6 @@ export function objectiveLines(setup: GameSetup): string[] {
   if (setup.mode === "deathmatch") lines.push("Deathmatch: you start in the Mythic Age with a great army.");
   if (setup.mode === "lightning") lines.push("Lightning: everything trains and builds faster and costs less.");
   if (setup.mode === "treaty") lines.push("Treaty: no attacks for the first five minutes.");
+  if (setup.mode === "regicide") lines.push("Regicide: protect your King — if he falls, you lose.");
   return lines;
 }

@@ -226,9 +226,11 @@ export class BuildingsView {
         }
         collapse = Math.max(0.001, 1 - t);
       }
+      const fogScale =
+        building.owner !== 0 && !this.world.fog.isVisibleWorld(building.x, building.z) ? 0.001 : 1;
       this.position.set(building.x, y - (building.alive ? 0 : (1 - collapse) * 0.4), building.z);
       this.rotation.identity();
-      this.scale.set(collapse, rise * collapse, collapse);
+      this.scale.set(collapse * fogScale, rise * collapse * fogScale, collapse * fogScale);
       // The building grows from the ground, so its base stays planted.
       this.matrix.compose(this.position, this.rotation, this.scale);
       this.bodyMeshes.get(building.def.id)!.setMatrixAt(index, this.matrix);
@@ -241,7 +243,9 @@ export class BuildingsView {
       // green slabs. The fill anchors along the camera-facing bar's own
       // left edge (its local +X), not along world X.
       const showBar =
-        building.alive && (building.hp < building.def.hitPoints || !building.complete || this.selectedIds.has(building.id));
+        building.alive &&
+        fogScale > 0.01 &&
+        (building.hp < building.def.hitPoints || !building.complete || this.selectedIds.has(building.id));
       if (showBar && barIndex < MAX_BUILDINGS_TOTAL) {
         const modelHeight = this.modelHeights.get(building.def.id) ?? 4;
         const barY = y + modelHeight * rise + 0.9;

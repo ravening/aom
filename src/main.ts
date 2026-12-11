@@ -15,6 +15,7 @@ import { WorldView } from "./render/WorldView";
 import { heightAt } from "./sim/terrain";
 import { ComputerPlayer } from "./ai/ai";
 import { Campaign, type CampaignCallbacks } from "./campaign/campaign";
+import { CAMPAIGNS } from "./campaign/campaigns";
 import { defaultSetup } from "./data/setup";
 import { createHud } from "./ui/hud";
 import { createLobby } from "./ui/lobby";
@@ -131,8 +132,12 @@ async function buildSession(match: BuiltMatch, options: { replay?: boolean } = {
   // panel the campaign uses (paused while a line is up, like briefings).
   game.onTriggerDialogue = (speaker, text) => {
     game.paused = true;
+    campaignUi.setCutscene(true);
+    advanceCutsceneCamera();
     campaignUi.showLine(speaker, text, () => {
       campaignUi.hideDialogue();
+      campaignUi.setCutscene(false);
+      restoreCamera();
       game.paused = false;
     });
   };
@@ -231,13 +236,30 @@ function startReplay(saveId: string): void {
   });
 }
 
-/** Slow cinematic orbit for briefings/cutscenes: letterbox in, camera drifts. */
-function cutsceneCamera(focus: { x: number; z: number } | undefined, distance: number): void {
+/** Which stop of the cutscene camera track the next dialogue line is on. */
+let cutsceneStep = 0;
+
+/** The camera track for a cutscene: town, heroes, enemy town, home again. */
+function advanceCutsceneCamera(step?: number, distance = 34): void {
   const rig = session?.view.cameraRig;
-  if (!rig || !focus) return;
+  const world = session?.match.world;
+  if (!rig || !world) return;
+  const points: { x: number; z: number }[] = [];
+  const mine = world.townCenterOf(0);
+  if (mine) points.push(mine);
+  for (const unit of world.units) {
+    if (unit.owner === 0 && unit.alive && unit.def.role === "hero") points.push(unit);
+    if (points.length >= 3) break;
+  }
+  const theirs = world.townCenterOf(1);
+  if (theirs) points.push(theirs);
+  if (mine) points.push(mine);
+  if (points.length === 0) return;
+  const index = step !== undefined ? step : cutsceneStep++;
+  const point = points[index % points.length]!;
   rig.autoOrbit = true;
   rig.setShot(distance, 0.72);
-  rig.focusOn(focus.x, focus.z);
+  rig.focusOn(point.x, point.z);
 }
 
 /** Hands the camera back to the player (keeping the current ground point). */
@@ -246,6 +268,7 @@ function restoreCamera(): void {
   if (!rig) return;
   rig.autoOrbit = false;
   rig.setShot(62, 0.86);
+  cutsceneStep = 0;
 }
 
 /**
@@ -257,8 +280,7 @@ const campaignCallbacks: CampaignCallbacks = {
   showLine: (speaker, text, onNext) => {
     if (session) session.game.paused = true;
     campaignUi.setCutscene(true);
-    const world = session?.match.world;
-    cutsceneCamera(world?.townCenterOf(0) ?? session?.match.startSpots[0], 30);
+    advanceCutsceneCamera();
     campaignUi.showLine(speaker, text, onNext);
   },
   hideDialogue: () => {
@@ -270,14 +292,17 @@ const campaignCallbacks: CampaignCallbacks = {
   showCutsceneLines: (lines, onDone) => {
     if (session) session.game.paused = true;
     campaignUi.setCutscene(true);
-    const world = session?.match.world;
-    cutsceneCamera(world?.townCenterOf(0) ?? session?.match.startSpots[0], 44);
-    campaignUi.showCutsceneLines(lines, () => {
-      campaignUi.setCutscene(false);
-      restoreCamera();
-      if (session) session.game.paused = false;
-      onDone();
-    });
+    advanceCutsceneCamera(0, 44);
+    campaignUi.showCutsceneLines(
+      lines,
+      () => {
+        campaignUi.setCutscene(false);
+        restoreCamera();
+        if (session) session.game.paused = false;
+        onDone();
+      },
+      (lineIndex) => advanceCutsceneCamera(lineIndex + 1, 44),
+    );
   },
   onMissionEnd: (won, mission, hasNext) => {
     if (session) session.game.paused = true;
@@ -287,6 +312,13 @@ const campaignCallbacks: CampaignCallbacks = {
 };
 
 /** Builds and runs a campaign mission, wiring the campaign runner into the game loop. */
+function completedNoteFor(id: string): string | undefined {
+  const done = campaign.completedDifficulties(id);
+  if (done.length === 0) return undefined;
+  const labels = { easy: "Easy", moderate: "Moderate", hard: "Hard", titan: "Titan", ludicrous: "Ludicrous" } as const;
+  return `Completed on ${done.map((d) => labels[d]).join("/")}`;
+}
+
 function startCampaignMission(index: number): void {
   campaignMissionIndex = index;
   let match: BuiltMatch;
@@ -335,6 +367,9 @@ function showTitle(): void {
   hud.hideEnd();
   campaignUi.hideAll();
   editor.hide();
+  // A finished campaign gilds the title card too (menu prestige unlock).
+  const anyCompleted = CAMPAIGNS.some((c) => campaign.completedDifficulties(c.id).length > 0);
+  document.getElementById("title-screen")?.classList.toggle("prestige-title", anyCompleted);
   hud.showTitle();
   hud.hideGame();
   // Rebuild a fresh default match for the orbiting background next time.
@@ -369,7 +404,7 @@ async function boot(): Promise<void> {
   });
   btnCampaign.addEventListener("click", () => {
     hud.hideTitle();
-    campaignUi.showSelect(campaign.progress, campaign.campaignDifficulty, campaign.activeCampaignIdValue);
+    campaignUi.showSelect(campaign.progress, campaign.campaignDifficulty, campaign.activeCampaignIdValue, completedNoteFor(campaign.activeCampaignIdValue));
   });
   btnEditor.addEventListener("click", () => {
     hud.hideTitle();
@@ -415,7 +450,7 @@ async function boot(): Promise<void> {
   campaignUi.onDifficultyChange = (difficulty) => campaign.setDifficulty(difficulty);
   campaignUi.onCampaignChange = (id) => {
     campaign.setActiveCampaign(id);
-    campaignUi.showSelect(campaign.progress, campaign.campaignDifficulty, id);
+    campaignUi.showSelect(campaign.progress, campaign.campaignDifficulty, id, completedNoteFor(id));
   };
   campaignUi.onNextMission = () => {
     const next = campaignMissionIndex + 1;
@@ -426,7 +461,7 @@ async function boot(): Promise<void> {
   };
   campaignUi.onQuitToSelect = () => {
     showTitle();
-    campaignUi.showSelect(campaign.progress, campaign.campaignDifficulty, campaign.activeCampaignIdValue);
+    campaignUi.showSelect(campaign.progress, campaign.campaignDifficulty, campaign.activeCampaignIdValue, completedNoteFor(campaign.activeCampaignIdValue));
   };
 
   // HUD callbacks (wire once; they act on the current session).
@@ -537,6 +572,17 @@ async function boot(): Promise<void> {
   const volSound = localStorage.getItem("pantheon-clash.vol-sound");
   if (volMusic !== null) audio.setMusicVolume(Number(volMusic) / 100);
   if (volSound !== null) audio.setSoundVolume(Number(volSound) / 100);
+
+  // Opt-in voice narration for campaign dialogue (browser speech synthesis).
+  const volVoice = document.getElementById("vol-voice") as HTMLInputElement | null;
+  if (volVoice) {
+    volVoice.checked = localStorage.getItem("pantheon-clash.voice") === "on";
+    campaignUi.setVoiceEnabled(volVoice.checked);
+    volVoice.addEventListener("change", () => {
+      campaignUi.setVoiceEnabled(volVoice.checked);
+      localStorage.setItem("pantheon-clash.voice", volVoice.checked ? "on" : "off");
+    });
+  }
 
   // Show the title screen immediately; the world is built when a game starts.
   hud.hideLoading();

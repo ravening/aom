@@ -257,6 +257,34 @@ export const NORSE_UNITS: readonly UnitDef[] = [
     counters: { ship: 1.5 },
     cost: { wood: 180, gold: 120, favor: 15 }, trainTime: 34, trainsAt: "norse-dock", minAge: "mythic", model: "jormunElver",
   },
+  // The Stalker that stalks Loki's battlefields, the golden boar of the
+  // smiths' contest, and the Huskarl line-sworn infantry.
+  {
+    id: "stalker", name: "Stalker", role: "myth", unitClass: "myth",
+    speed: 5.4, radius: 0.7, hitPoints: 300, sight: 10,
+    attack: { damage: 20, type: "hack", range: 1.5, rate: 1.7 },
+    armor: { hack: 2, pierce: 3, crush: 1 },
+    counters: { infantry: 1.5, worker: 1.5 },
+    cost: { food: 150, gold: 80, favor: 12 }, trainTime: 30, trainsAt: "norse-mythic-building", minAge: "classical", model: "fenrisWolf",
+    ability: { kind: "charge", cooldown: 8, damage: 16, distance: 3.5 },
+  },
+  {
+    id: "gullinbursti", name: "Gullinbursti", role: "myth", unitClass: "myth",
+    speed: 5.2, radius: 0.85, hitPoints: 420, sight: 8,
+    attack: { damage: 18, type: "hack", range: 1.5, rate: 1.6 },
+    armor: { hack: 3, pierce: 5, crush: 3 },
+    counters: { infantry: 1.5, cavalry: 1.5 },
+    cost: { gold: 200, favor: 15 }, trainTime: 36, trainsAt: "norse-mythic-building", minAge: "mythic", model: "battleBoar",
+    ability: { kind: "charge", cooldown: 7, damage: 14, distance: 3 },
+  },
+  {
+    id: "norse-huskarl", name: "Huskarl", role: "soldier", unitClass: "infantry",
+    speed: 4.2, radius: 0.55, hitPoints: 170, sight: 6,
+    attack: { damage: 15, type: "hack", range: 1.4, rate: 1.7 },
+    armor: { hack: 4, pierce: 4, crush: 1 },
+    counters: { archer: 2.2, infantry: 1.2 },
+    cost: { food: 60, gold: 40 }, trainTime: 16, trainsAt: "norse-barracks", minAge: "classical", model: "berserk",
+  },
   // Power-summoned
   {
     id: "living-tree", name: "Living Tree", role: "myth", unitClass: "myth",

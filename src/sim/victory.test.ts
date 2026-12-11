@@ -196,6 +196,20 @@ describe("victory conditions", () => {
     expect(enemy.hp).toBe(enemy.def.hitPoints);
   });
 
+  it("regicide: when a king falls, its owner is out", () => {
+    const world = worldWithTwoPlayers();
+    const setup = setupWith([]);
+    setup.mode = "regicide";
+    const tracker = new VictoryTracker(setup);
+    world.spawn("king", 0, -5, 0);
+    const enemyKing = world.spawn("king", 1, 5, 0);
+    expect(tracker.tick(world, 1 / 20)).toEqual([]);
+    enemyKing.alive = false;
+    const events = tracker.tick(world, 1 / 20);
+    expect(events.some((e) => e.type === "enemy-defeated" && e.player === 1)).toBe(true);
+    expect(events.some((e) => e.type === "win" && e.player === 0)).toBe(true);
+  });
+
   it("score counts resources, units and buildings", () => {
     const world = worldWithTwoPlayers();
     world.player(0).resources.gold = 100;

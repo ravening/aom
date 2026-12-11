@@ -11,6 +11,7 @@ import { godPower } from "../data/powers";
 import { addEffect, neutralEffect, technology, technologiesFor, type TechEffect } from "../data/technologies";
 import { allUnitDefs, CLASS_TRIANGLE, unitDef, type Attack, type UnitClass, type UnitDef } from "../data/units";
 import { PathGrid, type CellBlockedPredicate, type PathPoint } from "../path/grid";
+import { FogOfWar } from "./fog";
 import { relicDef, relicDefAt, type RelicEffect } from "../data/relics";
 import {
   INITIAL_MARKET_RATES,
@@ -288,6 +289,8 @@ export class World {
   readonly terrain: Terrain;
   readonly props: Prop[];
   readonly grid: PathGrid;
+  /** Fog of war for the human viewer (player 0), recomputed twice a second. */
+  readonly fog: FogOfWar;
   readonly units: Unit[] = [];
   readonly buildings: Building[] = [];
   readonly players: Player[] = [];
@@ -367,6 +370,7 @@ export class World {
     this.terrain = terrain;
     this.props = [...props];
     this.grid = new PathGrid(terrain, this.props);
+    this.fog = new FogOfWar(terrain);
     this.separationPadding = options.separationPadding ?? 0.15;
     this.generateSettlements(options.extraSettlements ?? [], options.settlementCount, options.playerCount ?? 0);
   }
@@ -1618,14 +1622,23 @@ export class World {
     return this.players[owner]?.majorGod;
   }
 
-  /** The combined effect of everything a player has researched. */
+  /** The combined effect of everything a player has researched (cached per owner). */
+  private techEffectCache = new Map<number, { key: string; effect: Required<TechEffect> }>();
+
   technologyEffect(owner: number): Required<TechEffect> {
     const player = this.players[owner];
     // Units can be spawned for an owner that was never added (tests, scenarios,
     // neutral animals): no player means no technologies.
     if (!player) return neutralEffect();
+    // Technologies only ever accumulate, so length + last id is a sound cache
+    // key — and this runs per unit per tick in stepUnit/combat, so caching it
+    // is the difference between O(techs) per call and O(1).
+    const key = `${player.technologies.length}|${player.technologies[player.technologies.length - 1] ?? ""}`;
+    const cached = this.techEffectCache.get(owner);
+    if (cached && cached.key === key) return cached.effect;
     let total = neutralEffect();
     for (const id of player.technologies) total = addEffect(total, technology(id).effect);
+    this.techEffectCache.set(owner, { key, effect: total });
     return total;
   }
 
@@ -1850,10 +1863,10 @@ export class World {
     damage = Math.max(1, Math.round(damage - armor));
     target.hp -= damage;
     // Norse favour is earned by fighting: dealing and taking damage alike.
-    if (attackerOwner >= 0 && this.players[attackerOwner]?.culture === "norse") {
+    if (attackerOwner >= 0 && (this.players[attackerOwner]?.culture === "norse" || this.players[attackerOwner]?.culture === "aztec")) {
       this.addFavor(attackerOwner, damage * 0.03);
     }
-    if (target instanceof Unit && target.owner >= 0 && this.players[target.owner]?.culture === "norse") {
+    if (target instanceof Unit && target.owner >= 0 && (this.players[target.owner]?.culture === "norse" || this.players[target.owner]?.culture === "aztec")) {
       this.addFavor(target.owner, damage * 0.015);
     }
     this.lastCombatTick = this.tickCount;
@@ -2151,6 +2164,7 @@ export class World {
     this.tickRelics();
     this.tickFish(tickSeconds);
     this.tickWonder(tickSeconds);
+    if (this.tickCount % 10 === 0) this.fog.recompute(this, 0);
   }
 
   /** Fish schools that were drained recover after a while. */
@@ -2253,6 +2267,33 @@ export class World {
       case "moveCamera":
         this.triggerEvents.push({ kind: "moveCamera", x: action.x, z: action.z });
         break;
+      case "cameraTrack":
+        this.triggerEvents.push({ kind: "cameraTrack", points: action.points });
+        break;
+      case "playerSwitch": {
+        for (const unit of this.units) {
+          if (!unit.alive || unit.owner !== action.fromOwner) continue;
+          if (action.defId && unit.def.id !== action.defId) continue;
+          unit.owner = action.toOwner;
+          unit.attackTarget = null;
+          unit.path = null;
+          unit.pathIndex = 0;
+          unit.state = "idle";
+          this.clearFormation(unit);
+        }
+        break;
+      }
+      case "transformUnit": {
+        const replacement = unitDef(action.toDefId);
+        for (const unit of this.units) {
+          if (!unit.alive || unit.def.id !== action.fromDefId) continue;
+          if (action.owner !== undefined && unit.owner !== action.owner) continue;
+          unit.def = replacement;
+          unit.tempDef = null;
+          unit.hp = Math.min(replacement.hitPoints, unit.hp + replacement.hitPoints * 0.5);
+        }
+        break;
+      }
       case "winPlayer":
         this.triggerEvents.push({ kind: "win", owner: action.owner });
         break;
@@ -2369,7 +2410,7 @@ export class World {
   private tickFavor(dt: number): void {
     for (const player of this.players) {
       let rate = 0;
-      if (player.culture === "greek") {
+      if (player.culture === "greek" || player.culture === "chinese" || player.culture === "japanese") {
         rate = this.worshipRate(player);
       } else if (player.culture === "egyptian") {
         for (const building of this.buildings) {
@@ -2382,7 +2423,9 @@ export class World {
         const towns = this.buildings.filter(
           (b) => b.alive && b.complete && b.owner === player.id && b.def.roles.includes("settlement"),
         ).length;
-        rate = 0.3 + 0.15 * towns;
+        // Oracles earn favour by scouting the world for their gods.
+        const oracles = this.units.filter((u) => u.alive && u.owner === player.id && u.def.id === "atlantean-oracle").length;
+        rate = 0.3 + 0.15 * towns + 0.08 * oracles;
       }
       // Norse favour is earned in combat (dealDamage), not over time.
       if (rate > 0) this.addFavor(player.id, rate * dt);
@@ -3435,6 +3478,13 @@ export class World {
   /** Animals flee from nearby non-animal units, and graze and wander when left alone. */
   private tickAnimals(dt: number): void {
     for (const unit of this.units) {
+      // Herdables fatten on pasture near their owner's Town Center.
+      if (unit.alive && unit.owner >= 0 && unit.def.role === "animal") {
+        const tc = this.townCenterOf(unit.owner);
+        if (tc && Math.hypot(unit.x - tc.x, unit.z - tc.z) <= 12) {
+          unit.foodAmount = Math.min(DEER_FOOD, unit.foodAmount + 2 * dt);
+        }
+      }
       // Pets and other owned creatures stand their ground and take orders.
       if (!unit.alive || !unit.def.wild) continue;
       unit.fleeCooldown -= dt;

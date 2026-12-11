@@ -729,6 +729,19 @@ ${shader.vertexShader}`;
     const flashOut = FLASH_SECONDS;
     for (const slot of this.slots.values()) {
       const { unit, index, diedAt } = slot;
+      // Fog of war: enemy units outside the visible area are not drawn.
+      if (unit.owner !== 0 && !this.world.fog.isVisibleWorld(unit.x, unit.z)) {
+        this.matrix.makeScale(0.001, 0.001, 0.001);
+        const hiddenBody = this.bodyMeshes.get(unit.def.model);
+        const hiddenAccent = this.accentMeshes.get(unit.def.model);
+        if (hiddenBody && hiddenAccent) {
+          hiddenBody.setMatrixAt(index, this.matrix);
+          hiddenAccent.setMatrixAt(index, this.matrix);
+          this.writeGait(hiddenBody.geometry, index, 0, 0);
+          this.writeGait(hiddenAccent.geometry, index, 0, 0);
+        }
+        continue;
+      }
       const x = unit.prevX + (unit.x - unit.prevX) * alpha;
       const z = unit.prevZ + (unit.z - unit.prevZ) * alpha;
       const dying = diedAt > 0;
@@ -989,6 +1002,7 @@ ${shader.vertexShader}`;
     const terrain = this.world.terrain;
     for (const { unit } of this.slots.values()) {
       if (!unit.alive || unit.hp <= 0 || unit.garrisonedIn !== null) continue;
+      if (unit.owner !== 0 && !this.world.fog.isVisibleWorld(unit.x, unit.z)) continue;
       const hitAt = this.lastHitAt.get(unit.id);
       const recentlyHit = hitAt !== undefined && timeSeconds - hitAt < HEALTH_BAR_SECONDS;
       if (!recentlyHit && !selected.has(unit)) continue;

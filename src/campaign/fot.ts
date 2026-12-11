@@ -5,6 +5,7 @@
  * every line of dialogue here is original writing for this game.
  */
 import type { Mission } from "./missions";
+import type { TriggerDef } from "../sim/triggers";
 
 const rep = (id: string, n: number): string[] => Array.from({ length: n }, () => id);
 
@@ -27,7 +28,7 @@ function waves(culture: keyof typeof ROSTERS, boss?: string): (readonly string[]
   return tiers;
 }
 
-function timedDialogue(id: string, afterSeconds: number, speaker: string, text: string, food = 0): Mission["triggers"] {
+function timedDialogue(id: string, afterSeconds: number, speaker: string, text: string, food = 0): readonly TriggerDef[] {
   return [
     {
       id,
@@ -79,6 +80,10 @@ export const FALL_OF_THE_TRIDENT: readonly Mission[] = [
     ],
     objectives: ["Survive the pirate raids for five minutes.", "Keep the Town Center standing."],
     startHeroes: ["greek-arkantos", "greek-odysseus"],
+    placements: [
+      { kind: "building", defId: "greek-tower", owner: 0, dx: 7, dz: -7 },
+      { kind: "building", defId: "greek-tower", owner: 0, dx: 7, dz: 7 },
+    ],
     enemyBosses: [{ defId: "kamos", count: 1 }],
     companion: "Kamos the minotaur leads the Black Sail pirates. His employers pay in gold and in something older.",
   },
@@ -133,8 +138,9 @@ export const FALL_OF_THE_TRIDENT: readonly Mission[] = [
     outro: [
       { speaker: AR, text: "It worked. By dawn the great gates stood open — and Troy, after ten years, was ours." },
     ],
-    objectives: ["Cover the Horse's approach.", "Destroy the enemy Town Center."],
+    objectives: ["Load your soldiers into the Trojan Horse (right-click it to garrison).", "Bring the Horse to Troy and destroy the enemy Town Center."],
     startHeroes: ["greek-arkantos", "greek-odysseus"],
+    startUnits: [{ defId: "trojan-horse", count: 1 }],
     triggers: timedDialogue("fot05-gates", 120, OD, "They are hauling it in. Arkantos — when the sun dies, so does Troy."),
   },
   {
@@ -203,6 +209,13 @@ export const FALL_OF_THE_TRIDENT: readonly Mission[] = [
     ],
     objectives: ["Fight through the Underworld as a hero party.", "Destroy Gargarensis."],
     startHeroes: ["greek-arkantos", "greek-ajax", "greek-chiron", "greek-odysseus"],
+    placements: [
+      { kind: "prop", defId: "rock", owner: 1, dx: -8, dz: -6 },
+      { kind: "prop", defId: "rock", owner: 1, dx: 8, dz: -4 },
+      { kind: "prop", defId: "pine", owner: 1, dx: -10, dz: 5 },
+      { kind: "prop", defId: "pine", owner: 1, dx: 10, dz: 6 },
+      { kind: "prop", defId: "relic", owner: 1, dx: 0, dz: -10 },
+    ],
     enemyBosses: [{ defId: "gargarensis", count: 1 }, { defId: "cyclops", count: 2 }],
     triggers: timedDialogue("fot10-zeus", 60, "Zeus", "Rise, Arkantos. The dead remember kindness, and so do I.", 200),
     companion: "The Underworld sends its shades to fight beside the living. Gargarensis dug his gate for a master sewn from older darkness.",
@@ -386,7 +399,15 @@ export const FALL_OF_THE_TRIDENT: readonly Mission[] = [
     startHeroes: ["greek-arkantos", "norse-reginleif"],
     enemyCulture: "norse",
     enemyGod: "loki",
-    triggers: timedDialogue("fot22-betrayal", 75, RG, "The clans are turning on us — every banner but ours! Skult has betrayed us all."),
+    triggers: [
+      ...timedDialogue("fot22-betrayal", 75, RG, "The clans are turning on us — every banner but ours! Skult has betrayed us all."),
+      {
+        id: "fot22-betrayal-switch",
+        once: true,
+        condition: { type: "timer", afterSeconds: 75 },
+        actions: [{ type: "playerSwitch", fromOwner: 0, toOwner: 1, defId: "norse-berserk" }],
+      },
+    ],
   },
   {
     id: "fot-23", act: 3, title: "The Dwarven Forge", culture: "norse", majorGod: "thor", mapId: "tundra", size: "normal",

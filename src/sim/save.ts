@@ -96,6 +96,8 @@ export interface SaveData {
   /** Live market rates (absent in older saves). */
   marketRates?: { food: number; wood: number; gold: number };
   diplomacyLocked?: boolean;
+  /** Explored fog-of-war cells for player 0 (absent in older saves). */
+  fogExplored?: number[];
   /** Relic shrines: [prop index, x, z, relic id] (absent in older saves). */
   relicProps?: [number, number, number, string | null][];
   settlements: { x: number; z: number; usedBy: number }[];
@@ -186,6 +188,7 @@ export function serializeWorld(world: World, seed: number): SaveData {
     triggers: world.triggers.length > 0 ? world.serializeTriggers() : undefined,
     marketRates: { ...world.marketRates },
     diplomacyLocked: world.diplomacyLocked,
+    fogExplored: world.fog.exploredIndices(),
     relicProps: world.props.flatMap((prop, i) =>
       prop.kind === "relic" ? [[i, prop.x, prop.z, prop.relicId ?? null] as [number, number, number, string | null]] : [],
     ),
@@ -340,6 +343,7 @@ export function deserializeWorld(terrain: Terrain, props: Prop[], data: SaveData
     };
   }
   world.diplomacyLocked = data.diplomacyLocked ?? false;
+  if (data.fogExplored) world.fog.restoreExplored(data.fogExplored);
   world.syncIdCounters();
   return world;
 }

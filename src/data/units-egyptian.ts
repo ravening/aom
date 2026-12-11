@@ -268,6 +268,33 @@ export const EGYPTIAN_UNITS: readonly UnitDef[] = [
     counters: { building: 3, ship: 1.5 },
     cost: { wood: 200, gold: 150, favor: 15 }, trainTime: 40, trainsAt: "egyptian-dock", minAge: "mythic", model: "warTurtle",
   },
+  // Horus's Roc, the Medjay levy, and fire ships for the Nile fleet.
+  {
+    id: "roc", name: "Roc", role: "myth", unitClass: "myth",
+    speed: 5.4, radius: 1.0, hitPoints: 520, sight: 12,
+    attack: { damage: 20, type: "pierce", range: 8, rate: 2.0, ranged: true },
+    armor: { hack: 3, pierce: 6, crush: 3 },
+    counters: { archer: 2, infantry: 1.5 },
+    flying: true,
+    cost: { food: 220, gold: 120, favor: 18 }, trainTime: 40, trainsAt: "egyptian-mythic-building", minAge: "mythic", model: "phoenix",
+    ability: { kind: "throw", cooldown: 10, damage: 18, distance: 4 },
+  },
+  {
+    id: "egyptian-medjay", name: "Medjay", role: "soldier", unitClass: "infantry",
+    speed: 4.1, radius: 0.55, hitPoints: 130, sight: 6,
+    attack: { damage: 13, type: "pierce", range: 1.5, rate: 1.6 },
+    armor: { hack: 2, pierce: 6, crush: 0 },
+    counters: { cavalry: 2.2, archer: 1.2 },
+    cost: { food: 45, gold: 25 }, trainTime: 13, trainsAt: "egyptian-barracks", minAge: "classical", model: "spearman",
+  },
+  {
+    id: "egyptian-fire-ship", name: "Fire Ship", role: "ship", unitClass: "ship",
+    speed: 4.0, radius: 0.8, hitPoints: 190, sight: 8,
+    attack: { damage: 19, type: "pierce", range: 6, rate: 2.0, ranged: true },
+    armor: { hack: 2, pierce: 5, crush: 2 },
+    counters: { ship: 2, building: 1.5 },
+    cost: { wood: 180, gold: 90 }, trainTime: 28, trainsAt: "egyptian-dock", minAge: "classical", model: "juggernaut",
+  },
   // Power-summoned creatures
   {
     id: "sentinel-statue", name: "Sentinel", role: "myth", unitClass: "myth",

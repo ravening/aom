@@ -108,7 +108,19 @@ export class Minimap {
       if (this.terrainImage) ctx.putImageData(this.terrainImage, 0, 0);
     }
     if (!explored) {
-      // Darken everything for now; full fog of war on the minimap would need a visibility grid.
+      // Fog of war shading, sampled in blocks (the draw already throttles).
+      const fog = this.world.fog;
+      const blocks = 40;
+      const blockPx = size / blocks;
+      const step = Math.max(1, Math.floor(fog.cols / blocks));
+      for (let bz = 0; bz < blocks; bz++) {
+        for (let bx = 0; bx < blocks; bx++) {
+          const state = fog.stateAt(Math.min(fog.cols - 1, bx * step), Math.min(fog.rows - 1, bz * step));
+          if (state === 2) continue;
+          ctx.fillStyle = state === 1 ? "rgba(0,0,0,0.42)" : "rgba(0,0,0,0.78)";
+          ctx.fillRect(bx * blockPx, bz * blockPx, blockPx + 1, blockPx + 1);
+        }
+      }
     }
 
     const toPx = (x: number, z: number): [number, number] => [
@@ -116,31 +128,35 @@ export class Minimap {
       ((z - terrain.minZ) / (terrain.maxZ - terrain.minZ)) * size,
     ];
 
-    // Settlement spots.
+    // Settlement spots (only where explored).
     ctx.fillStyle = "#e8d9a0";
     for (const spot of this.world.settlements) {
+      if (!explored && !this.world.fog.isExploredWorld(spot.x, spot.z)) continue;
       const [px, py] = toPx(spot.x, spot.z);
       ctx.fillRect(px - 2, py - 2, 4, 4);
     }
-    // Resource props.
+    // Resource props (only where explored; brighter where currently visible).
     for (const prop of this.world.props as readonly Prop[]) {
       if (!prop.resource || prop.amount <= 0) continue;
+      if (!explored && !this.world.fog.isExploredWorld(prop.x, prop.z)) continue;
       const [px, py] = toPx(prop.x, prop.z);
       ctx.fillStyle = prop.resource === "wood" ? "#3f7a30" : prop.resource === "gold" ? "#e0b35a" : "#c0506a";
       ctx.fillRect(px - 1, py - 1, 2, 2);
     }
-    // Buildings.
+    // Buildings (enemies only where currently visible).
     for (const building of this.world.buildings) {
       if (!building.alive) continue;
+      if (!explored && building.owner !== 0 && !this.world.fog.isVisibleWorld(building.x, building.z)) continue;
       const [px, py] = toPx(building.x, building.z);
       const color = PLAYER_COLORS[building.owner % PLAYER_COLORS.length]!;
       ctx.fillStyle = `#${color.getHexString()}`;
       const r = Math.max(2, (building.def.radius / (terrain.maxX - terrain.minX)) * size * 2);
       ctx.fillRect(px - r, py - r, r * 2, r * 2);
     }
-    // Units.
+    // Units (enemies only where currently visible).
     for (const unit of this.world.units) {
       if (!unit.alive || unit.garrisonedIn !== null) continue;
+      if (!explored && unit.owner !== 0 && !this.world.fog.isVisibleWorld(unit.x, unit.z)) continue;
       const [px, py] = toPx(unit.x, unit.z);
       const color = PLAYER_COLORS[unit.owner % PLAYER_COLORS.length]!;
       ctx.fillStyle = `#${color.getHexString()}`;

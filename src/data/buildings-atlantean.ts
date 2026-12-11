@@ -7,7 +7,7 @@ export const ATLANTEAN_BUILDINGS: readonly BuildingDef[] = [
   {
     id: "atlantean-town-center", name: "Town Center", cost: { wood: 300, gold: 200 }, buildTime: 45, hitPoints: 4400, radius: 3.4,
     roles: ["dropOff", "production", "population", "settlement"], popProvided: 15,
-    accepts: ["food", "wood", "gold"], trains: ["atlantean-citizen"], garrisonCapacity: 8,
+    accepts: ["food", "wood", "gold"], trains: ["atlantean-citizen", "atlantean-oracle"], garrisonCapacity: 8,
     armor: { hack: 0, pierce: 0, crush: 14 }, model: "atlanteanTownCenter",
   },
   {
@@ -24,7 +24,7 @@ export const ATLANTEAN_BUILDINGS: readonly BuildingDef[] = [
   },
   {
     id: "atlantean-farm", name: "Farm", cost: { wood: 60 }, buildTime: 10, hitPoints: 250, radius: 1.8,
-    roles: ["dropOff"], accepts: ["food"], armor: { hack: 0, pierce: 0, crush: 10 }, model: "farm",
+    roles: ["dropOff"], accepts: ["food"], armor: { hack: 0, pierce: 0, crush: 10 }, model: "atlanteanFarm",
   },
   {
     id: "atlantean-market", name: "Market", cost: { wood: 160 }, buildTime: 18, hitPoints: 900, radius: 2.0,
@@ -32,7 +32,7 @@ export const ATLANTEAN_BUILDINGS: readonly BuildingDef[] = [
   },
   {
     id: "atlantean-barracks", name: "Barracks", cost: { wood: 110 }, buildTime: 16, hitPoints: 1300, radius: 2.0,
-    roles: ["production", "military"], trains: ["atlantean-lancer", "fire-siphon"],
+    roles: ["production", "military"], trains: ["atlantean-lancer", "fire-siphon", "atlantean-murmillo", "atlantean-soldier"],
     armor: { hack: 0, pierce: 0, crush: 10 }, model: "atlanteanBarracks",
   },
   {
@@ -52,7 +52,7 @@ export const ATLANTEAN_BUILDINGS: readonly BuildingDef[] = [
   },
   {
     id: "atlantean-mythic-building", name: "Mythic Foundry", cost: { wood: 260, gold: 130 }, buildTime: 26, hitPoints: 2400, radius: 2.4,
-    roles: ["production", "military"], trains: ["promethean", "servant"],
+    roles: ["production", "military"], trains: ["promethean", "servant", "automaton", "argus", "lampedes", "behemoth", "spider", "carnivora", "dryad"],
     armor: { hack: 0, pierce: 0, crush: 12 }, model: "atlanteanMythic",
   },
   {
@@ -62,25 +62,37 @@ export const ATLANTEAN_BUILDINGS: readonly BuildingDef[] = [
   },
   {
     id: "atlantean-wall", name: "Wall", cost: { wood: 6 }, buildTime: 4, hitPoints: 450, radius: 0.7,
-    roles: ["military"], armor: { hack: 0, pierce: 0, crush: 16 }, model: "wall",
+    roles: ["military"], armor: { hack: 0, pierce: 0, crush: 16 }, model: "atlanteanWall",
   },
   {
     id: "atlantean-gate", name: "Gate", cost: { wood: 16 }, buildTime: 6, hitPoints: 400, radius: 1.1,
-    roles: ["military"], armor: { hack: 0, pierce: 0, crush: 16 }, gate: true, model: "gate",
+    roles: ["military"], armor: { hack: 0, pierce: 0, crush: 16 }, gate: true, model: "atlanteanGate",
   },
   {
     id: "atlantean-tower", name: "Tower", cost: { wood: 130 }, buildTime: 20, hitPoints: 1200, radius: 1.3,
     roles: ["military"], attack: { damage: 10, type: "pierce", range: 10, rate: 1.6 }, garrisonCapacity: 4,
-    armor: { hack: 0, pierce: 0, crush: 13 }, model: "tower",
+    armor: { hack: 0, pierce: 0, crush: 13 }, model: "atlanteanTower",
   },
   {
     id: "atlantean-dock", name: "Dock", cost: { wood: 150 }, buildTime: 20, hitPoints: 1500, radius: 2.2,
     roles: ["dropOff", "production", "military"], accepts: ["food", "gold"], needsShore: true,
     trains: ["atlantean-fishing-ship", "atlantean-transport", "atlantean-galley", "atlantean-fire-ship", "atlantean-siege-barge"],
-    armor: { hack: 0, pierce: 0, crush: 10 }, model: "dock",
+    armor: { hack: 0, pierce: 0, crush: 10 }, model: "atlanteanDock",
   },
   {
     id: "atlantean-wonder", name: "Wonder", cost: { wood: 1000, gold: 1000, favor: 100 }, buildTime: 200, hitPoints: 5600, radius: 4.4,
-    roles: ["military"], wonder: true, armor: { hack: 0, pierce: 0, crush: 17 }, model: "wonder",
+    roles: ["military"], wonder: true, armor: { hack: 0, pierce: 0, crush: 17 }, model: "atlanteanWonder",
+  },
+  // The Manor houses more citizens than a house; the Palace trains heroes
+  // and channels favour research like a temple.
+  {
+    id: "atlantean-manor", name: "Manor", cost: { wood: 30, gold: 20 }, buildTime: 12, hitPoints: 350, radius: 1.5,
+    roles: ["population"], popProvided: 15,
+    armor: { hack: 0, pierce: 0, crush: 10 }, model: "atlanteanManor",
+  },
+  {
+    id: "atlantean-palace", name: "Palace", cost: { wood: 180, gold: 120 }, buildTime: 24, hitPoints: 1600, radius: 2.2,
+    roles: ["production", "military", "technology"], trains: ["atlantean-hero", "atlantean-kastor"],
+    armor: { hack: 0, pierce: 0, crush: 12 }, model: "atlanteanPalace",
   },
 ];

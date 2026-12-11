@@ -41,6 +41,10 @@ export interface Mission {
   readonly enemyBosses?: readonly { defId: string; count: number }[];
   /** Extra heroes the player starts with (our campaign heroes). */
   readonly startHeroes?: readonly string[];
+  /** Extra scripted units at the owner's start spot (e.g. the Trojan Horse). */
+  readonly startUnits?: readonly { defId: string; count: number; owner?: number }[];
+  /** Hand-placed buildings/props near an owner's start spot (dx east, dz south). */
+  readonly placements?: readonly { kind: "building" | "prop"; defId: string; owner: number; dx: number; dz: number }[];
   readonly startAge?: Age;
   /** Mid-mission scripted beats, evaluated by the trigger engine. */
   readonly triggers?: readonly TriggerDef[];

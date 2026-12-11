@@ -268,6 +268,11 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
         world.ensureOnTownComponent(unit);
       }
     }
+    // Regicide: every player starts with a King whose fall ends their game.
+    if (setup.mode === "regicide") {
+      const king = world.spawn("king", i, townX + 3, townZ - 2);
+      world.ensureOnTownComponent(king);
+    }
     // Nomad: extra workers so the town can be founded quickly.
     if (nomad) {
       for (let k = 0; k < 2; k++) {

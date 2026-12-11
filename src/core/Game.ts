@@ -59,6 +59,10 @@ export class Game implements InputHandlers {
   private readonly selection: Selectable[] = [];
   /** The building being placed, while in build mode. */
   private placement: BuildingDef | null = null;
+  /** Cinematic camera track playing out (trigger-authored paths). */
+  private cameraTrack: { x: number; z: number }[] = [];
+  private cameraTrackIndex = 0;
+  private cameraTrackTimer = 0;
   private speedMultiplier = 1;
   private lightingMode = 0;
   private battleMode = false;
@@ -302,7 +306,7 @@ export class Game implements InputHandlers {
       hit.building && hit.building.owner === 0 && hit.building.complete && hit.building.def.id.endsWith("-temple")
         ? hit.building
         : null;
-    if (temple && this.sim.player(0).culture === "greek" && units.some((u) => u.def.role === "worker")) {
+    if (temple && (this.sim.player(0).culture === "greek" || this.sim.player(0).culture === "chinese" || this.sim.player(0).culture === "japanese") && units.some((u) => u.def.role === "worker")) {
       if (this.sim.worshipOrder(units, temple) > 0) {
         this.unitsView.addMarker(temple.x, temple.z, this.timeSeconds);
         this.audio.playAck("move");
@@ -1731,9 +1735,20 @@ export class Game implements InputHandlers {
       this.view.terrainMesh.refreshHeights(this.sim.terrain);
     }
 
+    // Cinematic camera tracks visit each authored point in turn.
+    if (this.cameraTrack.length > 1) {
+      this.cameraTrackTimer += deltaSeconds;
+      if (this.cameraTrackTimer > 2.5) {
+        this.cameraTrackTimer = 0;
+        this.cameraTrackIndex = (this.cameraTrackIndex + 1) % this.cameraTrack.length;
+        const point = this.cameraTrack[this.cameraTrackIndex]!;
+        this.view.cameraRig.focusOn(point.x, point.z);
+      }
+    }
     // 2. The picture.
     this.view.update(deltaSeconds, this.timeSeconds);
     this.unitsView.setCameraOrientation(this.view.cameraRig.camera.quaternion);
+    this.view.terrainMesh.setFog(this.sim.fog);
     this.unitsView.update(this.clock.alpha, this.timeSeconds);
     this.buildingsView.update(this.cameraYaw());
     this.effectsView.update(this.timeSeconds);
@@ -1764,6 +1779,12 @@ export class Game implements InputHandlers {
           break;
         case "moveCamera":
           this.view.cameraRig.focusOn(event.x, event.z);
+          break;
+        case "cameraTrack":
+          this.cameraTrack = [...event.points];
+          this.cameraTrackIndex = 0;
+          this.cameraTrackTimer = 0;
+          if (this.cameraTrack[0]) this.view.cameraRig.focusOn(this.cameraTrack[0].x, this.cameraTrack[0].z);
           break;
         case "win":
           this.endGame(event.owner === 0, event.owner === 0 ? "The scenario is won." : "The scenario is lost.");

@@ -16,7 +16,7 @@ export const SIZE_CELLS: Record<MapSize, number> = {
   giant: 195,
 };
 
-export type GameMode = "supremacy" | "deathmatch" | "lightning" | "nomad" | "treaty";
+export type GameMode = "supremacy" | "deathmatch" | "lightning" | "nomad" | "treaty" | "regicide";
 
 export const GAME_MODES: readonly { id: GameMode; name: string; description: string }[] = [
   { id: "supremacy", name: "Supremacy", description: "Standard game: start in the Archaic Age and destroy the enemy." },
@@ -24,6 +24,7 @@ export const GAME_MODES: readonly { id: GameMode; name: string; description: str
   { id: "lightning", name: "Lightning", description: "Training and building are faster and units cost less, for short matches." },
   { id: "nomad", name: "Nomad", description: "No Town Center at the start: find a settlement spot and build one." },
   { id: "treaty", name: "Treaty", description: "Five minutes of peace: no attacks while both towns grow." },
+  { id: "regicide", name: "Regicide", description: "Protect your King: if he falls in battle, you lose the game." },
 ];
 
 export type VictoryCondition = "conquest" | "wonder" | "settlement" | "timelimit" | "relic" | "suddenDeath" | "kingOfTheHill";

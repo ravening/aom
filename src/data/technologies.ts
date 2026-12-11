@@ -24,7 +24,9 @@ export type BuildingKind =
   | "mythic-building"
   | "temple"
   | "tower"
-  | "dock";
+  | "dock"
+  | "armory"
+  | "palace";
 
 /**
  * Building ids are "<culture>-<kind>" — greek-temple, norse-tower — so one
@@ -217,7 +219,7 @@ const BASE_TECHNOLOGIES: readonly Technology[] = [
     id: "copper-weapons",
     name: "Copper Weapons",
     description: "Softer than bronze but sharper than wood: +10% damage for every unit.",
-    at: ["barracks", "mythic-building"],
+    at: ["barracks", "mythic-building", "armory"],
     age: "classical",
     cost: { food: 120, gold: 60 },
     time: 25,
@@ -227,7 +229,7 @@ const BASE_TECHNOLOGIES: readonly Technology[] = [
     id: "bronze-weapons",
     name: "Bronze Weapons",
     description: "Another 15% damage on top of copper.",
-    at: ["barracks", "mythic-building"],
+    at: ["barracks", "mythic-building", "armory"],
     age: "heroic",
     requires: ["copper-weapons"],
     cost: { food: 200, gold: 120 },
@@ -238,7 +240,7 @@ const BASE_TECHNOLOGIES: readonly Technology[] = [
     id: "iron-weapons",
     name: "Iron Weapons",
     description: "The last of the weapon line: another 20% damage.",
-    at: ["barracks", "mythic-building"],
+    at: ["barracks", "mythic-building", "armory"],
     age: "mythic",
     requires: ["bronze-weapons"],
     cost: { food: 300, gold: 250 },
@@ -249,7 +251,7 @@ const BASE_TECHNOLOGIES: readonly Technology[] = [
     id: "copper-armor",
     name: "Copper Armor",
     description: "Plates over the tunic: every unit shrugs off 1 more damage.",
-    at: ["barracks", "mythic-building"],
+    at: ["barracks", "mythic-building", "armory"],
     age: "classical",
     cost: { food: 120, gold: 60 },
     time: 25,
@@ -259,7 +261,7 @@ const BASE_TECHNOLOGIES: readonly Technology[] = [
     id: "bronze-armor",
     name: "Bronze Armor",
     description: "Another 2 damage off every blow that lands on your units.",
-    at: ["barracks", "mythic-building"],
+    at: ["barracks", "mythic-building", "armory"],
     age: "heroic",
     requires: ["copper-armor"],
     cost: { food: 200, gold: 120 },
@@ -270,7 +272,7 @@ const BASE_TECHNOLOGIES: readonly Technology[] = [
     id: "iron-armor",
     name: "Iron Armor",
     description: "The last of the armour line: 3 more damage absorbed.",
-    at: ["barracks", "mythic-building"],
+    at: ["barracks", "mythic-building", "armory"],
     age: "mythic",
     requires: ["bronze-armor"],
     cost: { food: 300, gold: 250 },
@@ -377,7 +379,7 @@ const BASE_TECHNOLOGIES: readonly Technology[] = [
     id: "channeling",
     name: "Channeling",
     description: "Prayer carries further: 40% more favor from your temples.",
-    at: ["temple"],
+    at: ["temple", "palace"],
     age: "classical",
     cost: { food: 120, gold: 80 },
     time: 25,
@@ -387,7 +389,7 @@ const BASE_TECHNOLOGIES: readonly Technology[] = [
     id: "divine-rites",
     name: "Divine Rites",
     description: "Another 40% favor, and the gods are quicker to listen.",
-    at: ["temple"],
+    at: ["temple", "palace"],
     age: "heroic",
     requires: ["channeling"],
     cost: { food: 200, gold: 150 },
@@ -468,7 +470,7 @@ const EXTRA_TECHNOLOGIES: readonly Technology[] = [
     id: "divine-mandate",
     name: "Divine Mandate",
     description: "The priests proclaim your cause holy: another 40% favor.",
-    at: ["temple"],
+    at: ["temple", "palace"],
     age: "mythic",
     requires: ["divine-rites"],
     cost: { food: 300, gold: 250, favor: 20 },

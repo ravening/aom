@@ -336,3 +336,746 @@ export const LEARN_TO_PLAY: readonly Mission[] = [
     enemyCulture: "norse",
   },
 ];
+
+// ---- Tale of the Dragon (the Chinese campaign) ----
+const SW = "Shen Wei";
+
+export const TALE_OF_THE_DRAGON: readonly Mission[] = [
+  {
+    id: "td-1", act: 1, title: "Dragon's Wake", culture: "chinese", majorGod: "shennong", mapId: "anatolia", size: "small",
+    type: "survive", surviveSeconds: 240, waveEverySeconds: 50,
+    waveTiers: [
+      [...rep("chinese-dao-infantry", 4)],
+      [...rep("chinese-dao-infantry", 4), ...rep("chinese-chu-ko-nu", 3)],
+      [...rep("chinese-dao-infantry", 5), ...rep("chinese-chu-ko-nu", 3), "pixiu"],
+      [...rep("chinese-dao-infantry", 6), ...rep("chinese-fire-lancer", 2), "pixiu"],
+    ],
+    briefing: [
+      { speaker: SW, text: "The river stank of sulfur this morning, and the village bells rang themselves. Rebels with demon banners test our walls." },
+      { speaker: "Shennong", text: "Hold the granaries, General. A hungry army is a loyal one — feed the people first, fight second." },
+    ],
+    outro: [
+      { speaker: SW, text: "The rebels break. But their banner bears a dragon that drinks the sun — that is no rebel's mark." },
+    ],
+    objectives: ["Defend the villages for four minutes.", "Keep the Town Center standing."],
+    startHeroes: ["chinese-shenwei"],
+    companion: "General Shen Wei serves the Emperor of China. The dragon Zhulong's awakening stirs every river and restless dead in the land.",
+  },
+  {
+    id: "td-2", act: 1, title: "The Fallen Village", culture: "chinese", majorGod: "zhulong", mapId: "river-nile", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: SW, text: "A village on the river bends has fallen to the hopping dead. Jiangshi walk its streets at dusk. End them." },
+      { speaker: "Zhulong", text: "The dead walk because the dragon stirs them, General. March, and still the river." },
+    ],
+    outro: [
+      { speaker: SW, text: "The village breathes again. The jiangshi answer to a voice out of Kunlun — we march there next." },
+    ],
+    objectives: ["Free the fallen village.", "Destroy the enemy Town Center."],
+    startHeroes: ["chinese-shenwei", "chinese-hero"],
+    enemyBosses: [{ defId: "jiangshi", count: 2 }],
+  },
+  {
+    id: "td-3", act: 1, title: "River of Spirits", culture: "chinese", majorGod: "shennong", mapId: "marsh", size: "normal",
+    type: "escort", escortUnit: "chinese-shenwei",
+    briefing: [
+      { speaker: SW, text: "The spirit river floods its banks, and every drowned ghost walks. Escort me to the shrine bridge, and keep my blade arm free." },
+      { speaker: "Mei Lin", text: "I chart the floods, General. You chart a course through the ghosts." },
+    ],
+    outro: [
+      { speaker: SW, text: "The bridge holds. The spirits bow as we pass — they remember who keeps faith with the dead." },
+    ],
+    objectives: ["Escort Shen Wei to the shrine bridge.", "Keep Shen Wei alive.", "Destroy the enemy Town Center."],
+    startHeroes: ["chinese-shenwei", "chinese-hero"],
+    enemyBosses: [{ defId: "jiangshi", count: 2 }],
+  },
+  {
+    id: "td-4", act: 2, title: "Demons at the Gate", culture: "chinese", majorGod: "sun-wukong", mapId: "ghost-lake", size: "normal",
+    type: "survive", surviveSeconds: 300, waveEverySeconds: 50,
+    waveTiers: [
+      [...rep("chinese-dao-infantry", 5)],
+      [...rep("chinese-dao-infantry", 5), ...rep("chinese-halberdier", 3)],
+      [...rep("chinese-dao-infantry", 6), ...rep("chinese-chu-ko-nu", 4), "jiangshi"],
+      [...rep("chinese-dao-infantry", 6), ...rep("chinese-fire-lancer", 2), ...rep("jiangshi", 2)],
+    ],
+    briefing: [
+      { speaker: SW, text: "Demons crowd the Kunlun gate like flies on honey. Hold it five minutes while the wardens seal the inner door." },
+      { speaker: "Sun Wukong", text: "Ha! A gate, a demon, and a general. My favourite kind of afternoon. Hold it, Shen Wei!" },
+    ],
+    outro: [
+      { speaker: SW, text: "The gate holds — barely. Beyond it, the trials begin, and grander beasts than jiangshi guard the road." },
+    ],
+    objectives: ["Hold the Kunlun gate for five minutes.", "Keep the Town Center standing."],
+    startHeroes: ["chinese-shenwei"],
+    enemyBosses: [{ defId: "pixiu", count: 1 }],
+  },
+  {
+    id: "td-5", act: 2, title: "The Kunlun Trials", culture: "chinese", majorGod: "zhulong", mapId: "elysium", size: "normal",
+    type: "roleplay", heroOnly: true, objectiveUnit: "zuolong", revealMap: true,
+    briefing: [
+      { speaker: SW, text: "Zuolong, the ancestor dragon, waits at the summit. No army climbs Kunlun — only champions. We climb." },
+      { speaker: "Zuolong", text: "Little general, you reek of mortal sweat and borrowed courage. Earn the summit or feed the clouds." },
+    ],
+    outro: [
+      { speaker: SW, text: "The dragon kneels and calls me brother. Zhulong's own kin contests his waking — the empire may yet be saved." },
+    ],
+    objectives: ["Face the trial champions with a hero party.", "Defeat Zuolong."],
+    startHeroes: ["chinese-shenwei", "chinese-hero", "chinese-hero"],
+    enemyBosses: [{ defId: "zuolong", count: 1 }, { defId: "fenghuang", count: 1 }],
+    companion: "At Kunlun's summit the ancestor dragon Zuolong judges who may speak for Heaven. Shen Wei passed the trial by refusing to kneel.",
+  },
+  {
+    id: "td-6", act: 2, title: "Army of Jade", culture: "chinese", majorGod: "sun-wukong", mapId: "megalopolis", size: "normal",
+    type: "conquest", startAge: "heroic",
+    briefing: [
+      { speaker: SW, text: "The Emperor's jade army — terracotta soldiers who wake when drums beat — marches under rebel banners. Break the drummers first." },
+      { speaker: "Mei Lin", text: "Their drums carry three valleys, General. Our crossbows carry further. Almost." },
+    ],
+    outro: [
+      { speaker: SW, text: "The jade army sleeps in its pits again. Westward now — the fleet must sail before the dragon wakes the sea." },
+    ],
+    objectives: ["Break the jade army.", "Destroy the enemy Town Center."],
+    startHeroes: ["chinese-shenwei", "chinese-hero"],
+    enemyCulture: "egyptian",
+    enemyGod: "set",
+  },
+  {
+    id: "td-7", act: 3, title: "The Sunken Fleet", culture: "chinese", majorGod: "zhulong", mapId: "mediterranean", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: SW, text: "Zhulong's servants sank the imperial fleet to starve the coast. Build dragon ships. Burn theirs. Raise the blockade." },
+      { speaker: "Mei Lin", text: "Fire ships, General — the river remembers who taught it to burn." },
+    ],
+    outro: [
+      { speaker: SW, text: "The blockade breaks. But the sea itself rises behind their wreckage — Zhulong wakes in earnest now." },
+    ],
+    objectives: ["Raise a fleet and break the blockade.", "Destroy the enemy Town Center."],
+    startHeroes: ["chinese-shenwei"],
+    enemyCulture: "chinese",
+    enemyGod: "zhulong",
+  },
+  {
+    id: "td-8", act: 3, title: "Wrath of Zhulong", culture: "chinese", majorGod: "sun-wukong", mapId: "the-unknown", size: "large",
+    type: "survive", surviveSeconds: 420, waveEverySeconds: 55,
+    waveTiers: [
+      [...rep("chinese-dao-infantry", 6), ...rep("chinese-chu-ko-nu", 4)],
+      [...rep("chinese-dao-infantry", 6), ...rep("chinese-fire-lancer", 2), "fenghuang"],
+      [...rep("chinese-halberdier", 6), ...rep("chinese-chu-ko-nu", 4), ...rep("fenghuang", 2)],
+      [...rep("chinese-dao-infantry", 7), ...rep("chinese-war-chariot", 2), ...rep("fenghuang", 2), "zuolong"],
+    ],
+    briefing: [
+      { speaker: SW, text: "Zhulong himself marches on the capital valley. Hold seven minutes while the wardens finish the sealing rite." },
+      { speaker: "Sun Wukong", text: "Seven minutes against a dragon god! Ha — I did that before breakfast, once. Hold it, Shen Wei!" },
+    ],
+    outro: [
+      { speaker: SW, text: "The rite completes as his shadow breaks over the ridge. One dawn remains to end him." },
+    ],
+    objectives: ["Survive Zhulong's assault for seven minutes.", "Keep the Town Center standing."],
+    startHeroes: ["chinese-shenwei", "chinese-hero"],
+    enemyCulture: "chinese",
+    enemyGod: "zhulong",
+  },
+  {
+    id: "td-9", act: 3, title: "The Dragon's Rest", culture: "chinese", majorGod: "zhulong", mapId: "elysium", size: "giant",
+    type: "conquest", startAge: "mythic", revealMap: true,
+    briefing: [
+      { speaker: SW, text: "At the world's edge Zhulong coils around the sun. We do not kill a god today, friends. We remind him why he sleeps." },
+      { speaker: "Zuolong", text: "Go, little general. Speak for Heaven, and strike true." },
+    ],
+    outro: [
+      { speaker: SW, text: "The dragon sleeps, and the rivers run clear. China wakes to a quiet morning — and so do I." },
+    ],
+    objectives: ["End Zhulong's waking at the world's edge.", "Destroy every enemy."],
+    startHeroes: ["chinese-shenwei", "chinese-hero"],
+    enemyBosses: [{ defId: "zuolong", count: 1 }, { defId: "kua-fu", count: 1 }],
+    enemyCulture: "chinese",
+    enemyGod: "zhulong",
+    companion: "Zhulong, the torch dragon, holds up the sky with his breath. Shen Wei's victory let the dragon rest — and the empire breathe.",
+  },
+];
+
+// ---- Pillars of the Gods: hold the pillars between the worlds ----
+export const PILLARS_OF_THE_GODS: readonly Mission[] = [
+  {
+    id: "pg-1", act: 1, title: "The First Pillar", culture: "greek", majorGod: "zeus", mapId: "acropolis", size: "normal",
+    type: "survive", surviveSeconds: 300, waveEverySeconds: 50,
+    waveTiers: [
+      [...rep("greek-hoplite", 4)],
+      [...rep("greek-hoplite", 4), ...rep("greek-toxotes", 3)],
+      [...rep("greek-hoplite", 5), ...rep("greek-hippeus", 2), "cyclops"],
+    ],
+    briefing: [
+      { speaker: "Athena", text: "The first pillar stands on this hill, and the things below it have started to knock. Hold it, little champions." },
+      { speaker: "Arkantos", text: "Five minutes, friends. Whatever knocks, knock back." },
+    ],
+    outro: [
+      { speaker: "Athena", text: "The pillar sings. Nine more stand between the worlds — north, south, and the dragon's shore." },
+    ],
+    objectives: ["Hold the first pillar for five minutes.", "Keep the Town Center standing."],
+    startHeroes: ["greek-arkantos"],
+  },
+  {
+    id: "pg-2", act: 1, title: "Pine and Stone", culture: "norse", majorGod: "odin", mapId: "alfheim", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: "Reginleif", text: "The second pillar roots in pine country, and giants test its stones. Drive them off, northerners." },
+      { speaker: "Brokk", text: "Pillars, giants, and Thor's temper. A fine holiday." },
+    ],
+    outro: [
+      { speaker: "Reginleif", text: "The pillar holds. The knocking moves — south, now, where the river bends." },
+    ],
+    objectives: ["Clear the giants from the second pillar.", "Destroy the enemy Town Center."],
+    startHeroes: ["norse-reginleif", "norse-brokk"],
+    enemyCulture: "norse",
+    enemyGod: "loki",
+  },
+  {
+    id: "pg-3", act: 1, title: "The River Pillar", culture: "egyptian", majorGod: "isis", mapId: "river-nile", size: "normal",
+    type: "escort", escortUnit: "egyptian-amanra",
+    briefing: [
+      { speaker: "Amanra", text: "The third pillar kneels in the river's bend, and the dead of the necropolis rise against it. Guard me while I wake its wards." },
+      { speaker: "Setna", text: "Queens, pillars, and rising dead. Egypt keeps its appointments." },
+    ],
+    outro: [
+      { speaker: "Amanra", text: "The wards wake golden. The knocking fades — for now. West, next, where the sky burns." },
+    ],
+    objectives: ["Escort Amanra to the river pillar.", "Keep Amanra alive.", "Destroy the enemy Town Center."],
+    startHeroes: ["egyptian-amanra", "egyptian-setna"],
+    enemyCulture: "egyptian",
+    enemyGod: "set",
+  },
+  {
+    id: "pg-4", act: 2, title: "Skyfire Pillar", culture: "atlantean", majorGod: "oranos", mapId: "ghost-lake", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: "Kastor", text: "The fourth pillar smoulders over the lake, and Titan-born things nest in its cracks. Clear them." },
+      { speaker: "Theris", text: "Atlanteans hold the sky, Kastor. Let the cracks learn it." },
+    ],
+    outro: [
+      { speaker: "Kastor", text: "The cracks seal with bronze and prayer. East — the dragon's shore keeps the next one." },
+    ],
+    objectives: ["Clear the skyfire pillar.", "Destroy the enemy Town Center."],
+    startHeroes: ["atlantean-kastor"],
+    enemyBosses: [{ defId: "promethean", count: 2 }],
+    enemyCulture: "atlantean",
+    enemyGod: "kronos",
+  },
+  {
+    id: "pg-5", act: 2, title: "The Dragon's Pillar", culture: "chinese", majorGod: "shennong", mapId: "anatolia", size: "normal",
+    type: "survive", surviveSeconds: 360, waveEverySeconds: 50,
+    waveTiers: [
+      [...rep("chinese-dao-infantry", 5)],
+      [...rep("chinese-dao-infantry", 5), ...rep("chinese-chu-ko-nu", 3), "jiangshi"],
+      [...rep("chinese-halberdier", 5), ...rep("chinese-fire-lancer", 2), ...rep("jiangshi", 2)],
+    ],
+    briefing: [
+      { speaker: "Shen Wei", text: "The fifth pillar stands in dragon country, and the hopping dead beat against it like rain. Hold six minutes." },
+      { speaker: "Mei Lin", text: "Six minutes, General. The pillar drums faster — it knows you." },
+    ],
+    outro: [
+      { speaker: "Shen Wei", text: "The pillar stands, and the dead file home. Whatever knocks below now knocks on nine doors at once." },
+    ],
+    objectives: ["Hold the dragon's pillar for six minutes.", "Keep the Town Center standing."],
+    startHeroes: ["chinese-shenwei"],
+    enemyCulture: "chinese",
+    enemyGod: "zhulong",
+  },
+  {
+    id: "pg-6", act: 2, title: "Pillars at War", culture: "greek", majorGod: "hades", mapId: "megalopolis", size: "large",
+    type: "conquest",
+    briefing: [
+      { speaker: "Arkantos", text: "The sixth pillar's guardians have turned on each other — every pantheon's champion at one throat. End it before the pillar cracks." },
+      { speaker: "Athena", text: "Champions fight; pillars fall. Be the last one standing, Admiral." },
+    ],
+    outro: [
+      { speaker: "Arkantos", text: "The champions bow. Something below the pillars has learned our names — all of them." },
+    ],
+    objectives: ["Unite the pillar guardians.", "Destroy the enemy Town Center."],
+    startHeroes: ["greek-arkantos", "greek-ajax"],
+    enemyCulture: "norse",
+    enemyGod: "loki",
+    enemyCount: 2,
+  },
+  {
+    id: "pg-7", act: 3, title: "The Knocking's Answer", culture: "norse", majorGod: "thor", mapId: "tundra", size: "normal",
+    type: "survive", surviveSeconds: 360, waveEverySeconds: 50,
+    waveTiers: [
+      [...rep("norse-berserk", 5), ...rep("fenris-wolf", 2)],
+      [...rep("norse-berserk", 5), ...rep("norse-throwing-axeman", 3), "frost-giant"],
+      [...rep("norse-berserk", 6), ...rep("fenris-wolf", 4), ...rep("fire-giant", 2)],
+    ],
+    briefing: [
+      { speaker: "Brokk", text: "Something answered the knocking with hammer-blows of its own. Hold the seventh pillar, heroes — Thor watches." },
+      { speaker: "Eitri", text: "Giants, Brother. Every pillar, every time, giants." },
+    ],
+    outro: [
+      { speaker: "Brokk", text: "The seventh stands. Two more pillars, and the thing below learns what knocking costs." },
+    ],
+    objectives: ["Hold the seventh pillar for six minutes.", "Keep the Town Center standing."],
+    startHeroes: ["norse-brokk", "norse-eitri", "norse-reginleif"],
+    enemyCulture: "norse",
+    enemyGod: "loki",
+  },
+  {
+    id: "pg-8", act: 3, title: "The Eighth Seal", culture: "egyptian", majorGod: "ra", mapId: "savannah", size: "normal",
+    type: "wonder", startAge: "heroic",
+    briefing: [
+      { speaker: "Amanra", text: "The eighth seal needs a shrine of wonders raised in its shadow. Build, and hold it while the seal writes itself." },
+      { speaker: "Setna", text: "Queens and wonders. Egypt provides both, Admiral." },
+    ],
+    outro: [
+      { speaker: "Amanra", text: "The seal sings. One pillar left — and whatever knocks below has stopped knocking, and started pushing." },
+    ],
+    objectives: ["Raise a Wonder at the eighth seal.", "Keep it standing."],
+    startHeroes: ["egyptian-amanra", "egyptian-setna"],
+    enemyCulture: "egyptian",
+    enemyGod: "set",
+  },
+  {
+    id: "pg-9", act: 3, title: "The Last Dawn", culture: "atlantean", majorGod: "gaia", mapId: "elysium", size: "giant",
+    type: "conquest", startAge: "mythic", revealMap: true,
+    briefing: [
+      { speaker: "Kastor", text: "The ninth pillar. Every god we have offended, every titan we have woken, and old Kronos's own hand — all at once. Hold the dawn, all of you." },
+      { speaker: "Athena", text: "Then let the dawn be held by every pantheon at once, little champions. All of you. Together." },
+    ],
+    outro: [
+      { speaker: "Kastor", text: "The knocking stops. The pillars stand, and for the first time in an age, the sky is only sky." },
+    ],
+    objectives: ["Hold the last pillar at dawn.", "Destroy every enemy."],
+    startHeroes: ["atlantean-kastor", "greek-arkantos", "chinese-shenwei"],
+    enemyBosses: [{ defId: "titan", count: 1 }, { defId: "gargarensis", count: 1 }],
+    enemyCulture: "atlantean",
+    enemyGod: "kronos",
+    companion: "Nine pillars, nine pantheons' champions, one dawn. The Pillars of the Gods stand because everyone held them together.",
+  },
+];
+
+// ---- Heavenly Spear: Yasuko's tale ----
+const YS = "Yasuko";
+
+export const HEAVENLY_SPEAR: readonly Mission[] = [
+  {
+    id: "hs-1", act: 1, title: "The Spear's Flight", culture: "japanese", majorGod: "amaterasu", mapId: "anatolia", size: "small",
+    type: "survive", surviveSeconds: 240, waveEverySeconds: 50,
+    waveTiers: [
+      [...rep("japanese-samurai", 4)],
+      [...rep("japanese-samurai", 4), ...rep("japanese-archer", 3)],
+      [...rep("japanese-samurai", 5), ...rep("japanese-yari", 3), "kappa"],
+      [...rep("japanese-samurai", 5), ...rep("japanese-archer", 4), "kappa"],
+    ],
+    briefing: [
+      { speaker: YS, text: "Strange sails on our horizon, and kami-cursed banners among them. Hold the village shrine, and I will learn whose spear this is." },
+      { speaker: "Amaterasu", text: "Hold, little spear-bearer. The sun watches those who shelter others." },
+    ],
+    outro: [
+      { speaker: YS, text: "The village stands. The invaders carried a storm-shape banner — and something in the storm carried them." },
+    ],
+    objectives: ["Defend the village shrine for four minutes.", "Keep the Town Center standing."],
+    startHeroes: ["japanese-yasuko"],
+    enemyCulture: "greek",
+    enemyGod: "poseidon",
+    companion: "Yasuko, shrine maiden and spear-bearer, defends the home islands against sea invaders and the storms they ride in with.",
+  },
+  {
+    id: "hs-2", act: 1, title: "Shrines of the Valley", culture: "japanese", majorGod: "tsukuyomi", mapId: "ghost-lake", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: YS, text: "The invaders burn the valley shrines to cut our favour off at the root. Retake them, shrine by shrine." },
+      { speaker: "Tsukuyomi", text: "By moonlight, Yasuko. Their fires gutter in my light." },
+    ],
+    outro: [
+      { speaker: YS, text: "The shrines smoke and stand. The invaders retreat to their ships — and the kami begin to argue about why they came." },
+    ],
+    objectives: ["Retake the valley shrines.", "Destroy the enemy Town Center."],
+    startHeroes: ["japanese-yasuko", "japanese-hero"],
+    enemyCulture: "greek",
+    enemyGod: "poseidon",
+  },
+  {
+    id: "hs-3", act: 1, title: "Storm Riders", culture: "japanese", majorGod: "susanoo", mapId: "mediterranean", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: YS, text: "Their storm-riders seized the harbour islands. We take them back by sea — dragon ships west, fire ships east." },
+      { speaker: "Susanoo", text: "Ha! Sail into my storm, little spear. I will blow them home." },
+    ],
+    outro: [
+      { speaker: YS, text: "The harbour flies our banner again. But the storm itself shields their flagship — Susanoo laughs like thunder." },
+    ],
+    objectives: ["Retake the harbour islands.", "Destroy the enemy Town Center."],
+    startHeroes: ["japanese-yasuko"],
+    enemyCulture: "greek",
+    enemyGod: "poseidon",
+  },
+  {
+    id: "hs-4", act: 1, title: "The Kami's Quarrel", culture: "japanese", majorGod: "amaterasu", mapId: "megalopolis", size: "normal",
+    type: "escort", escortUnit: "japanese-yasuko",
+    briefing: [
+      { speaker: YS, text: "The kami quarrel among themselves and their myths rampage through our fields. Walk with me, and keep the shrine-fire lit." },
+      { speaker: "Amaterasu", text: "My children tantrum like thunder, Yasuko. Be my still point." },
+    ],
+    outro: [
+      { speaker: YS, text: "The kami settle — mostly. Raijin sulks, Fujin sulks louder, and the invaders smile in the smoke." },
+    ],
+    objectives: ["Escort Yasuko through the quarrelling kami.", "Keep Yasuko alive.", "Destroy the enemy Town Center."],
+    startHeroes: ["japanese-yasuko", "japanese-hero"],
+    enemyBosses: [{ defId: "raijin", count: 1 }, { defId: "tengu", count: 2 }],
+    enemyCulture: "japanese",
+    enemyGod: "susanoo",
+  },
+  {
+    id: "hs-5", act: 2, title: "Eight Heads Rising", culture: "japanese", majorGod: "susanoo", mapId: "river-nile", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: YS, text: "Yamata no Orochi rises from the river bend, eight heads and no patience. Cut the heads, free the shrine." },
+      { speaker: "Susanoo", text: "Eight heads! Now that is a proper morning. Cut deep, spear-bearer." },
+    ],
+    outro: [
+      { speaker: YS, text: "The serpent falls — mostly. Its heads whisper that the storm sends more. Oracles next, then." },
+    ],
+    objectives: ["Face Yamata no Orochi at the river bend.", "Destroy the enemy Town Center."],
+    startHeroes: ["japanese-yasuko", "japanese-hero"],
+    enemyBosses: [{ defId: "yamata-orochi", count: 1 }],
+    enemyCulture: "japanese",
+    enemyGod: "susanoo",
+  },
+  {
+    id: "hs-6", act: 2, title: "The Oracle's Price", culture: "japanese", majorGod: "tsukuyomi", mapId: "oasis", size: "normal",
+    type: "survive", surviveSeconds: 300, waveEverySeconds: 50,
+    waveTiers: [
+      [...rep("japanese-yari", 4)],
+      [...rep("japanese-yari", 4), ...rep("japanese-archer", 3)],
+      [...rep("japanese-samurai", 5), ...rep("japanese-archer", 3), "oni"],
+      [...rep("japanese-samurai", 6), ...rep("japanese-yari", 3), ...rep("oni", 2)],
+    ],
+    briefing: [
+      { speaker: YS, text: "The oracle will name the storm's master — for a price. Hold her shrine five minutes while she speaks in riddles and fire." },
+      { speaker: "Oracle", text: "The spear flies where the storm aims... the storm aims at the sky itself. Hold, child." },
+    ],
+    outro: [
+      { speaker: YS, text: "'The storm aims at the sky.' Then we end this where storms are born. To the sacred island." },
+    ],
+    objectives: ["Hold the oracle's shrine for five minutes.", "Keep the Town Center standing."],
+    startHeroes: ["japanese-yasuko"],
+    enemyCulture: "japanese",
+    enemyGod: "tsukuyomi",
+  },
+  {
+    id: "hs-7", act: 2, title: "Island of Storms", culture: "japanese", majorGod: "susanoo", mapId: "archipelago", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: YS, text: "The sacred island churns with storm kami. Land, climb, and dare the thunder to aim better." },
+      { speaker: "Susanoo", text: "Dare, dare! My island, my storm, my little spear. Come and be baptised." },
+    ],
+    outro: [
+      { speaker: YS, text: "The storm kneels — Susanoo himself laughs and calls me sister. Then he points north, where the sky gathers." },
+    ],
+    objectives: ["Take the storm island.", "Destroy the enemy Town Center."],
+    startHeroes: ["japanese-yasuko", "japanese-hero"],
+    enemyBosses: [{ defId: "raijin", count: 2 }, { defId: "tengu", count: 2 }],
+    enemyCulture: "japanese",
+    enemyGod: "susanoo",
+  },
+  {
+    id: "hs-8", act: 2, title: "The Heavenly Spear", culture: "japanese", majorGod: "amaterasu", mapId: "elysium", size: "normal",
+    type: "roleplay", heroOnly: true, objectiveUnit: "ryu", revealMap: true,
+    briefing: [
+      { speaker: YS, text: "The storm's heart beats in Ryujin, the dragon king. No army climbs the sky-islands. Champions only." },
+      { speaker: "Ryujin", text: "You reek of Amaterasu's favour, spear-child. Come and mill my thunder for me, or be milled." },
+    ],
+    outro: [
+      { speaker: YS, text: "Ryujin bows — and names the storm's true master. It was never the sea. It was the sky itself." },
+    ],
+    objectives: ["Face the dragon king with a hero party.", "Defeat Ryujin."],
+    startHeroes: ["japanese-yasuko", "japanese-hero", "japanese-hero"],
+    enemyBosses: [{ defId: "ryu", count: 1 }, { defId: "oni", count: 2 }],
+    enemyCulture: "japanese",
+    enemyGod: "susanoo",
+    companion: "Ryujin, dragon king of the sea, shepherds every storm. Yasuko's trial on the sky-islands turned a storm-god's enemy into an ally.",
+  },
+  {
+    id: "hs-9", act: 3, title: "War in the Heavens", culture: "japanese", majorGod: "susanoo", mapId: "the-unknown", size: "large",
+    type: "conquest", startAge: "heroic",
+    briefing: [
+      { speaker: YS, text: "The sky itself declares war — storm kami and invader fleets together. Hold the landfall, and then throw them back into the clouds." },
+      { speaker: "Susanoo", text: "War in my heavens? I am the heavens' worst weather, maiden. Watch me work." },
+    ],
+    outro: [
+      { speaker: YS, text: "The sky clears. Beneath it, the invaders build their last bridge of ships — and something ancient builds with them." },
+    ],
+    objectives: ["Throw the heaven-war back off the islands.", "Destroy the enemy Town Center."],
+    startHeroes: ["japanese-yasuko", "japanese-hero"],
+    enemyBosses: [{ defId: "tengu", count: 2 }, { defId: "oni", count: 1 }],
+    enemyCulture: "japanese",
+    enemyGod: "susanoo",
+  },
+  {
+    id: "hs-10", act: 3, title: "The Bridge of Ships", culture: "japanese", majorGod: "tsukuyomi", mapId: "mediterranean", size: "large",
+    type: "conquest",
+    briefing: [
+      { speaker: YS, text: "A bridge of hulls stretches to the horizon where the invader host marches. Burn the bridge. Every plank. Every banner." },
+      { speaker: "Mei Lin", text: "Fire ships ride the tide, Yasuko. Even Ryujin holds his breath for this." },
+    ],
+    outro: [
+      { speaker: YS, text: "The bridge burns beautifully. What crawls from the wreckage, though — that was never mortal." },
+    ],
+    objectives: ["Burn the bridge of ships.", "Destroy the enemy Town Center."],
+    startHeroes: ["japanese-yasuko"],
+    enemyCulture: "greek",
+    enemyGod: "poseidon",
+  },
+  {
+    id: "hs-11", act: 3, title: "The Storm's Master", culture: "japanese", majorGod: "amaterasu", mapId: "vinlandsaga", size: "large",
+    type: "survive", surviveSeconds: 420, waveEverySeconds: 55,
+    waveTiers: [
+      [...rep("japanese-samurai", 6), ...rep("japanese-archer", 4)],
+      [...rep("japanese-yari", 6), ...rep("japanese-mounted-samurai", 2), "tengu"],
+      [...rep("japanese-samurai", 7), ...rep("japanese-horse-archer", 2), ...rep("tengu", 2), "raijin"],
+      [...rep("japanese-samurai", 8), ...rep("japanese-yari", 4), ...rep("tengu", 2), ...rep("oni", 2)],
+    ],
+    briefing: [
+      { speaker: YS, text: "The storm's master rises behind their lines — a kami of the deep storm, older than anger. Hold the shore shrine until the dawn rite completes." },
+      { speaker: "Amaterasu", text: "Hold, Yasuko. I will carry the sun up through their storm myself." },
+    ],
+    outro: [
+      { speaker: YS, text: "Dawn breaks on a silent sea. One spear-throw remains — and the whole sky waits to see it." },
+    ],
+    objectives: ["Hold the shore shrine for seven minutes.", "Keep the Town Center standing."],
+    startHeroes: ["japanese-yasuko", "japanese-hero"],
+    enemyBosses: [{ defId: "yamata-orochi", count: 1 }],
+    enemyCulture: "japanese",
+    enemyGod: "susanoo",
+  },
+  {
+    id: "hs-12", act: 3, title: "Heavenly Dawn", culture: "japanese", majorGod: "amaterasu", mapId: "elysium", size: "giant",
+    type: "conquest", startAge: "mythic", revealMap: true,
+    briefing: [
+      { speaker: YS, text: "The spear flies where the storm aims — and today, little storm, I aim back. For every shrine, every village, every dawn." },
+      { speaker: "Amaterasu", text: "Rise, Yasuko. I have hidden from storms before. Not from this one. Not from you." },
+    ],
+    outro: [
+      { speaker: YS, text: "The storm breaks like a wave on rocks. The islands wake to quiet water and birdsong. Heavenly dawn, indeed." },
+    ],
+    objectives: ["End the storm's master at the world's edge.", "Destroy every enemy."],
+    startHeroes: ["japanese-yasuko", "japanese-hero"],
+    enemyBosses: [{ defId: "ryu", count: 1 }, { defId: "yamata-orochi", count: 1 }],
+    enemyCulture: "japanese",
+    enemyGod: "amaterasu",
+    companion: "Yasuko threw the Heavenly Spear once — and the storm that had terrorised the home islands never gathered again.",
+  },
+];
+
+// ---- Obsidian Mirror: Itzli's tale ----
+const IT = "Itzli";
+
+export const OBSIDIAN_MIRROR: readonly Mission[] = [
+  {
+    id: "om-1", act: 1, title: "The Mirror's Edge", culture: "aztec", majorGod: "quetzalcoatl", mapId: "ghost-lake", size: "small",
+    type: "survive", surviveSeconds: 240, waveEverySeconds: 50,
+    waveTiers: [
+      [...rep("aztec-spearman", 4)],
+      [...rep("aztec-spearman", 4), ...rep("aztec-archer", 3)],
+      [...rep("aztec-jaguar-warrior", 3), ...rep("aztec-archer", 3), "cipactli"],
+      [...rep("aztec-jaguar-warrior", 4), ...rep("aztec-slinger", 3), "cipactli"],
+    ],
+    briefing: [
+      { speaker: IT, text: "Strange sails ride our eastern lakes, and stranger metal glints on their prows. Hold the chinampa villages, warriors." },
+      { speaker: "Quetzalcoatl", text: "Hold them kindly, Itzli. Wind remembers those who shelter the humble." },
+    ],
+    outro: [
+      { speaker: IT, text: "The villages stand. The strangers plant a banner of an obsidian mirror — our mirror, stolen and blackened." },
+    ],
+    objectives: ["Defend the chinampa villages for four minutes.", "Keep the Town Center standing."],
+    startHeroes: ["aztec-itzli"],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+    companion: "Itzli, obsidian-knife warrior of the lake cities, leads the defence when strangers with steel arrive in great canoes.",
+  },
+  {
+    id: "om-2", act: 1, title: "Steel from the East", culture: "aztec", majorGod: "huitzilopochtli", mapId: "savannah", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: IT, text: "Their steel cuts our blades like reeds. Learn its reach, warriors — strike the joints, take their landing." },
+      { speaker: "Huitzilopochtli", text: "Steel breaks, little knife. The sun outlasts every sword. Strike!" },
+    ],
+    outro: [
+      { speaker: IT, text: "Their landing is ours, and their steel with it. But behind them sails a fleet that darkens the dawn." },
+    ],
+    objectives: ["Break the steel landing.", "Destroy the enemy Town Center."],
+    startHeroes: ["aztec-itzli", "aztec-hero"],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+  },
+  {
+    id: "om-3", act: 1, title: "The Stolen Mirror", culture: "aztec", majorGod: "tlaloc", mapId: "river-nile", size: "normal",
+    type: "escort", escortUnit: "aztec-itzli",
+    briefing: [
+      { speaker: IT, text: "Our mirror — Tezcatlipoca's own obsidian — sits in their camp altar. Walk it home with me, and keep me breathing." },
+      { speaker: "Tezcatlipoca", text: "Smoke answers smoke, little knife. Bring my mirror home through their fire." },
+    ],
+    outro: [
+      { speaker: IT, text: "The mirror is home, and it shows me a god coming over the water. We will need every warrior in the valley." },
+    ],
+    objectives: ["Recover the stolen obsidian mirror.", "Keep Itzli alive.", "Destroy the enemy Town Center."],
+    startHeroes: ["aztec-itzli"],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+  },
+  {
+    id: "om-4", act: 1, title: "Skulls on the Shore", culture: "aztec", majorGod: "huitzilopochtli", mapId: "marsh", size: "normal",
+    type: "survive", surviveSeconds: 300, waveEverySeconds: 50,
+    waveTiers: [
+      [...rep("aztec-spearman", 5)],
+      [...rep("aztec-spearman", 5), ...rep("aztec-slinger", 3)],
+      [...rep("aztec-eagle-warrior", 3), ...rep("aztec-archer", 3), "moon-warrior"],
+      [...rep("aztec-jaguar-warrior", 4), ...rep("aztec-slinger", 3), ...rep("moon-warrior", 2)],
+    ],
+    briefing: [
+      { speaker: IT, text: "They rack our captured skulls like trophies on the shore. Hold the shore five minutes while our own dead are carried home." },
+      { speaker: "Mictlantecuhtli", text: "Every skull is a citizen of my city, knife-maid. See them home." },
+    ],
+    outro: [
+      { speaker: IT, text: "The dead come home. And from Mictlan's gate, something with obsidian teeth walks to meet the strangers." },
+    ],
+    objectives: ["Hold the shore for five minutes.", "Keep the Town Center standing."],
+    startHeroes: ["aztec-itzli", "aztec-hero"],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+  },
+  {
+    id: "om-5", act: 2, title: "War of the Skulls", culture: "aztec", majorGod: "tlaloc", mapId: "anatolia", size: "normal",
+    type: "conquest",
+    briefing: [
+      { speaker: IT, text: "Their captain raises a mirror-black banner over the valley towns. Break his host, take his banner, and show the valley whose mirror it is." },
+      { speaker: "Tlaloc", text: "Break them kindly, Itzli. Rain remembers every field you save." },
+    ],
+    outro: [
+      { speaker: IT, text: "His banner falls in our lake. Behind his lines, though, the strangers dig for the obsidian heart of the world." },
+    ],
+    objectives: ["Break the strangers' valley host.", "Destroy the enemy Town Center."],
+    startHeroes: ["aztec-itzli", "aztec-hero"],
+    enemyBosses: [{ defId: "nahual", count: 1 }],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+  },
+  {
+    id: "om-6", act: 2, title: "The Obsidian Heart", culture: "aztec", majorGod: "quetzalcoatl", mapId: "megalopolis", size: "normal",
+    type: "escort", escortUnit: "aztec-itzli",
+    briefing: [
+      { speaker: IT, text: "They dig for the obsidian heart beneath the old temple. Walk with me into their camp and end the digging — with my heartbeat still in my chest." },
+      { speaker: "Quetzalcoatl", text: "The heart beats under stone, Itzli. Walk softly, strike kindly, live loudly." },
+    ],
+    outro: [
+      { speaker: IT, text: "The digging ends. The heart beats on. And Tezcatlipoca's smoking mirror shows me the fleet that follows." },
+    ],
+    objectives: ["Escort Itzli into the dig camp.", "Keep Itzli alive.", "Destroy the enemy Town Center."],
+    startHeroes: ["aztec-itzli"],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+  },
+  {
+    id: "om-7", act: 2, title: "Mirror of Smoke", culture: "aztec", majorGod: "huitzilopochtli", mapId: "the-unknown", size: "normal",
+    type: "survive", surviveSeconds: 360, waveEverySeconds: 55,
+    waveTiers: [
+      [...rep("aztec-spearman", 5), ...rep("aztec-archer", 3)],
+      [...rep("aztec-jaguar-warrior", 4), ...rep("aztec-slinger", 3)],
+      [...rep("aztec-eagle-warrior", 4), ...rep("aztec-archer", 4), "xolotl"],
+      [...rep("aztec-jaguar-warrior", 5), ...rep("aztec-slinger", 3), ...rep("xolotl", 2)],
+    ],
+    briefing: [
+      { speaker: IT, text: "Hold the mirror temple six minutes while the priests wake Tezcatlipoca's smoke. Whatever comes through it — friend or god — we hold." },
+      { speaker: "Tezcatlipoca", text: "Smoke and mirrors, little knife. Hold the temple and watch what walks out." },
+    ],
+    outro: [
+      { speaker: IT, text: "The smoke holds its shape — a warrior of mists who bows to the temple and names the strangers' master." },
+    ],
+    objectives: ["Hold the mirror temple for six minutes.", "Keep the Town Center standing."],
+    startHeroes: ["aztec-itzli", "aztec-hero"],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+  },
+  {
+    id: "om-8", act: 2, title: "The Smoking Mirror", culture: "aztec", majorGod: "quetzalcoatl", mapId: "ghost-lake", size: "normal",
+    type: "roleplay", heroOnly: true, objectiveUnit: "nahual", revealMap: true,
+    briefing: [
+      { speaker: IT, text: "The strangers' master wears a jaguar skin and walks as a nahual of smoke. No army follows me into the mirror's dark. Champions only." },
+      { speaker: "Nahual Lord", text: "Little knife. I have worn a hundred skins to reach your lake. Wear this one home, if you can take it." },
+    ],
+    outro: [
+      { speaker: IT, text: "His skin hangs on our temple wall, and his smoke turns homeward. The strangers sail masterless — for now." },
+    ],
+    objectives: ["Face the nahual lord with a hero party.", "Destroy the nahual."],
+    startHeroes: ["aztec-itzli", "aztec-hero", "aztec-hero"],
+    enemyBosses: [{ defId: "nahual", count: 1 }, { defId: "tzitzimitl", count: 1 }],
+    enemyCulture: "aztec",
+    enemyGod: "huitzilopochtli",
+    companion: "The nahual lord came through Tezcatlipoca's smoking mirror wearing jaguar skin. Itzli met him champion-to-champion and sent the smoke home.",
+  },
+  {
+    id: "om-9", act: 3, title: "Cities of the Lake", culture: "aztec", majorGod: "tlaloc", mapId: "mediterranean", size: "large",
+    type: "conquest",
+    briefing: [
+      { speaker: IT, text: "The lake cities rise together — canoes, causeways, and every warrior who ever carried a macuahuitl. Take back the lake." },
+      { speaker: "Tlaloc", text: "Rise, lake cities. Rain feeds the chinampas; courage feeds the rest." },
+    ],
+    outro: [
+      { speaker: IT, text: "The lake is ours from shore to shore. The strangers dig in to their last hill — and dig something else out with them." },
+    ],
+    objectives: ["Unite the lake cities.", "Destroy the enemy Town Center."],
+    startHeroes: ["aztec-itzli"],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+  },
+  {
+    id: "om-10", act: 3, title: "The Last Hill", culture: "aztec", majorGod: "huitzilopochtli", mapId: "megalopolis", size: "large",
+    type: "conquest", startAge: "heroic",
+    briefing: [
+      { speaker: IT, text: "Their last hill bristles with steel and crossbows. Jagged obsidian against their walls — take it before their fleet returns." },
+      { speaker: "Huitzilopochtli", text: "Take it before dawn, little knife. The sun is impatient today." },
+    ],
+    outro: [
+      { speaker: IT, text: "The hill falls. What they dug out of it walks free now — Coatlicue's own children, angry at being dug up." },
+    ],
+    objectives: ["Take the strangers' last hill.", "Destroy the enemy Town Center."],
+    startHeroes: ["aztec-itzli", "aztec-hero"],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+  },
+  {
+    id: "om-11", act: 3, title: "Children of Coatlicue", culture: "aztec", majorGod: "tlaloc", mapId: "savannah", size: "large",
+    type: "survive", surviveSeconds: 420, waveEverySeconds: 55,
+    waveTiers: [
+      [...rep("aztec-jaguar-warrior", 5)],
+      [...rep("aztec-eagle-warrior", 4), ...rep("aztec-slinger", 3), "cipactli"],
+      [...rep("aztec-jaguar-warrior", 6), ...rep("aztec-archer", 4), ...rep("cipactli", 2)],
+      [...rep("aztec-eagle-warrior", 5), ...rep("aztec-slinger", 3), ...rep("coatlicue", 1), "cipactli"],
+    ],
+    briefing: [
+      { speaker: IT, text: "Coatlicue's children wake angry beneath the hill. Hold the temple seven minutes while the priests sing them back to stone." },
+      { speaker: "Coatlicue", text: "My children dream of eating worlds, Itzli. Sing them home, and hold the door kindly." },
+    ],
+    outro: [
+      { speaker: IT, text: "They settle back into stone-dreams. The fleet returns at dawn — and the lake cities return with it." },
+    ],
+    objectives: ["Hold the temple for seven minutes.", "Keep the Town Center standing."],
+    startHeroes: ["aztec-itzli", "aztec-hero"],
+    enemyCulture: "aztec",
+    enemyGod: "huitzilopochtli",
+  },
+  {
+    id: "om-12", act: 3, title: "Dawn over the Lake", culture: "aztec", majorGod: "quetzalcoatl", mapId: "elysium", size: "giant",
+    type: "conquest", startAge: "mythic", revealMap: true,
+    briefing: [
+      { speaker: IT, text: "The last fleet comes over the water at dawn, and the lake cities stand shoulder to shoulder. For the chinampas, for the temples, for the mirror — hold the dawn." },
+      { speaker: "Quetzalcoatl", text: "The wind carries you, Itzli. Let it carry you home victorious." },
+    ],
+    outro: [
+      { speaker: IT, text: "The fleet breaks on the causeways. The mirror hangs in its temple, smoking softly, and the lake wakes to an ordinary, glorious morning." },
+    ],
+    objectives: ["Hold the lake at dawn.", "Destroy every enemy."],
+    startHeroes: ["aztec-itzli", "aztec-hero"],
+    enemyBosses: [{ defId: "coatlicue", count: 1 }, { defId: "xiuhcoatl", count: 1 }],
+    enemyCulture: "greek",
+    enemyGod: "zeus",
+    companion: "Itzli held the lake cities together when steel strangers came over the water. The obsidian mirror hangs in its temple still, smoking softly.",
+  },
+];

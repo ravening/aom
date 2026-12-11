@@ -81,6 +81,19 @@ body {
   z-index: 1;
 }
 
+/* Gilded title card once any campaign has been completed (prestige unlock). */
+#title-screen.prestige-title .title-card {
+  border: 1px solid rgba(255, 216, 122, 0.75);
+  box-shadow: 0 0 34px rgba(255, 190, 80, 0.35), inset 0 0 24px rgba(255, 190, 80, 0.12);
+}
+
+#title-screen.prestige-title .title-card h1 {
+  text-shadow:
+    0 2px 0 var(--bronze),
+    0 6px 18px rgba(0, 0, 0, 0.55),
+    0 0 26px rgba(255, 205, 100, 0.55);
+}
+
 #error-screen {
   background: #1a1410;
   color: var(--parchment);
@@ -958,6 +971,38 @@ input[type="number"] {
   stroke: rgba(224, 179, 90, 0.3);
   stroke-width: 3;
   stroke-dasharray: 10 8;
+}
+
+/* A completed campaign gilds the chart: the prestige tint (menu unlock). */
+.campaign-screen-prestige .campaign-map-bg .map-route {
+  stroke: rgba(255, 216, 122, 0.85);
+  filter: drop-shadow(0 0 6px rgba(255, 190, 80, 0.8));
+}
+
+.campaign-screen-prestige .campaign-map-bg .map-compass {
+  fill: rgba(255, 216, 122, 0.8);
+  filter: drop-shadow(0 0 5px rgba(255, 190, 80, 0.9));
+}
+
+.compendium-card {
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.compendium-entries {
+  overflow-y: auto;
+  text-align: left;
+  line-height: 1.45;
+  margin-bottom: 0.8rem;
+}
+
+.compendium-entries h4 {
+  margin: 0.9rem 0 0.2rem;
+}
+
+.compendium-entries p {
+  margin: 0.15rem 0;
 }
 
 .campaign-map-bg .map-compass {

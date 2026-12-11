@@ -16,10 +16,11 @@ import type { Difficulty } from "../ai/ai";
 
 const PROGRESS_KEY = "pantheon-clash.campaign";
 const CAMPAIGNS_KEY = "pantheon-clash.campaigns.v1";
+const COMPLETIONS_KEY = "pantheon-clash.campaign-completions.v1";
 const DIFFICULTY_KEY = "pantheon-clash.campaign-difficulty";
 
 /** Campaign difficulty, chosen on the campaign screen (persisted). */
-export type CampaignDifficulty = "easy" | "moderate" | "hard" | "titan";
+export type CampaignDifficulty = "easy" | "moderate" | "hard" | "titan" | "ludicrous";
 
 export interface CampaignDifficultyInfo {
   readonly label: string;
@@ -55,10 +56,16 @@ export const CAMPAIGN_DIFFICULTIES: Record<CampaignDifficulty, CampaignDifficult
     enemyDifficulty: "titan",
     handicap: 1.6,
   },
+  ludicrous: {
+    label: "Ludicrous",
+    description: "Beyond Titan: a relentless enemy at 220% speed and fewer starting stores for you.",
+    enemyDifficulty: "titan",
+    handicap: 2.2,
+  },
 };
 
 function isCampaignDifficulty(value: string | null): value is CampaignDifficulty {
-  return value === "easy" || value === "moderate" || value === "hard" || value === "titan";
+  return value === "easy" || value === "moderate" || value === "hard" || value === "titan" || value === "ludicrous";
 }
 
 export interface CampaignCallbacks {
@@ -79,6 +86,8 @@ export interface CampaignCallbacks {
 
 export class Campaign {
   private unlockedByCampaign = new Map<string, number>();
+  /** Highest unlocked mission index reached per difficulty, per campaign. */
+  private completions = new Map<string, Partial<Record<CampaignDifficulty, number>>>();
   private activeCampaignId = "claw-gate";
   private difficulty: CampaignDifficulty = "moderate";
   private current: Mission | null = null;
@@ -119,6 +128,24 @@ export class Campaign {
       // storage blocked: defaults stand
     }
     try {
+      const rawCompletions = localStorage.getItem(COMPLETIONS_KEY);
+      if (rawCompletions) {
+        const parsed = JSON.parse(rawCompletions) as Record<string, Partial<Record<CampaignDifficulty, unknown>>>;
+        for (const def of CAMPAIGNS) {
+          const entry = parsed[def.id];
+          if (!entry) continue;
+          const record: Partial<Record<CampaignDifficulty, number>> = {};
+          for (const difficulty of ["easy", "moderate", "hard", "titan", "ludicrous"] as const) {
+            const value = Math.floor(Number(entry[difficulty]) || 0);
+            if (value > 0) record[difficulty] = Math.min(def.missions.length - 1, value);
+          }
+          if (Object.keys(record).length > 0) this.completions.set(def.id, record);
+        }
+      }
+    } catch {
+      // storage blocked: no completion records
+    }
+    try {
       const savedDifficulty = localStorage.getItem(DIFFICULTY_KEY);
       if (isCampaignDifficulty(savedDifficulty)) this.difficulty = savedDifficulty;
     } catch {
@@ -133,6 +160,9 @@ export class Campaign {
       for (const def of CAMPAIGNS) record[def.id] = this.unlockedByCampaign.get(def.id) ?? 0;
       localStorage.setItem(CAMPAIGNS_KEY, JSON.stringify(record));
       localStorage.setItem(PROGRESS_KEY, JSON.stringify({ unlocked: record["claw-gate"] ?? 0 }));
+      const completionRecord: Record<string, Partial<Record<CampaignDifficulty, number>>> = {};
+      for (const [id, entry] of this.completions) completionRecord[id] = entry;
+      localStorage.setItem(COMPLETIONS_KEY, JSON.stringify(completionRecord));
     } catch {
       // storage full or blocked: progress stays in memory
     }
@@ -157,6 +187,22 @@ export class Campaign {
   /** Unlocked index for one campaign. */
   unlockedFor(id: string): number {
     return this.unlockedByCampaign.get(campaignById(id).id) ?? 0;
+  }
+
+  /** Records progress reached under the current difficulty (for completion badges). */
+  private recordDifficultyProgress(unlockedIndex: number): void {
+    const record = this.completions.get(this.activeCampaignId) ?? {};
+    record[this.difficulty] = Math.max(record[this.difficulty] ?? 0, unlockedIndex);
+    this.completions.set(this.activeCampaignId, record);
+  }
+
+  /** Difficulties on which this campaign has been played to its final mission. */
+  completedDifficulties(id: string): CampaignDifficulty[] {
+    const def = campaignById(id);
+    const record = this.completions.get(def.id) ?? {};
+    return (Object.entries(record) as [CampaignDifficulty, number][])
+      .filter(([, highest]) => highest >= def.missions.length - 1)
+      .map(([difficulty]) => difficulty);
   }
 
   /** The difficulty chosen on the campaign screen. */
@@ -254,6 +300,21 @@ export class Campaign {
 
     // Mission script: starting age, granted resources, heroes, bosses.
     if (mission.startAge) world.player(0).age = mission.startAge;
+    // Per-difficulty starting stores: kinder stockpiles on Easy, leaner on Titan+.
+    const startScale: Record<CampaignDifficulty, number> = {
+      easy: 1.5,
+      moderate: 1,
+      hard: 0.85,
+      titan: 0.7,
+      ludicrous: 0.55,
+    };
+    const scale = startScale[this.difficulty];
+    if (scale !== 1) {
+      const player = world.player(0);
+      player.resources.food = Math.round(player.resources.food * scale);
+      player.resources.wood = Math.round(player.resources.wood * scale);
+      player.resources.gold = Math.round(player.resources.gold * scale);
+    }
     if (mission.startResources) {
       const player = world.player(0);
       if (mission.startResources.food) player.add("food", mission.startResources.food);
@@ -278,6 +339,48 @@ export class Campaign {
           }
         }
       });
+    }
+    if (mission.startUnits) {
+      for (const entry of mission.startUnits) {
+        const owner = entry.owner ?? 0;
+        const spot = match.startSpots[owner] ?? match.startSpots[0]!;
+        for (let k = 0; k < entry.count; k++) {
+          this.spawnSuited(world, entry.defId, owner, spot.x + 2 + k * 2, spot.z + 2 + k);
+        }
+      }
+    }
+    if (mission.placements) {
+      const propDefaults: Record<string, { resource: "food" | "wood" | "gold" | null; amount: number }> = {
+        tree: { resource: "wood", amount: 200 },
+        pine: { resource: "wood", amount: 200 },
+        rock: { resource: null, amount: 0 },
+        gold: { resource: "gold", amount: 500 },
+        berries: { resource: "food", amount: 150 },
+        relic: { resource: null, amount: 1 },
+        fish: { resource: "food", amount: 120 },
+      };
+      for (const placement of mission.placements) {
+        const spot = match.startSpots[placement.owner] ?? match.startSpots[0]!;
+        const x = spot.x + placement.dx;
+        const z = spot.z + placement.dz;
+        if (placement.kind === "building") {
+          const building = world.placeBuilding(placement.defId, placement.owner, x, z);
+          building.state = "complete";
+          building.progress = 1;
+        } else {
+          const defaults = propDefaults[placement.defId] ?? { resource: null, amount: 0 };
+          world.props.push({
+            kind: placement.defId as never,
+            x,
+            z,
+            rotation: 0,
+            scale: 1,
+            resource: defaults.resource,
+            amount: defaults.amount,
+          });
+          world.grid.blockCircle(x, z, 1.6);
+        }
+      }
     }
     if (mission.heroOnly) {
       // Role-playing sections: the party walks alone, no town economy behind it.
@@ -414,6 +517,7 @@ export class Campaign {
     const hasNext = index + 1 < list.length;
     const nextUnlocked = Math.max(this.progress, Math.min(list.length - 1, index + 1));
     this.unlockedByCampaign.set(this.activeCampaignId, nextUnlocked);
+    this.recordDifficultyProgress(nextUnlocked);
     this.persistProgress();
     const finish = (): void => {
       // A CHANNEL SURFING skip during the outro has already moved the story
@@ -439,6 +543,7 @@ export class Campaign {
     const index = list.indexOf(this.current);
     const next = Math.min(list.length - 1, index + 1);
     this.unlockedByCampaign.set(this.activeCampaignId, Math.max(this.progress, next));
+    this.recordDifficultyProgress(Math.max(this.progress, next));
     this.persistProgress();
     return next;
   }

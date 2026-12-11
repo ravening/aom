@@ -21,7 +21,7 @@ export interface Palette {
 }
 
 /** White stone with blue trim (Greek), sandstone with gold (Egyptian), timber (Norse), marble with bronze (Atlantean). */
-export const PALETTES: { greek: Palette; egyptian: Palette; norse: Palette; atlantean: Palette } = {
+export const PALETTES: { greek: Palette; egyptian: Palette; norse: Palette; atlantean: Palette; chinese: Palette; japanese: Palette; aztec: Palette } = {
   greek: {
     stone: new Color("#e8e0cc"), stoneDark: new Color("#cfc4a8"), trim: new Color("#3a5a8c"),
     wood: new Color("#7a5a36"), woodDark: new Color("#5f4527"), roof: new Color("#a8543a"), gold: new Color("#e0b35a"),
@@ -37,6 +37,18 @@ export const PALETTES: { greek: Palette; egyptian: Palette; norse: Palette; atla
   atlantean: {
     stone: new Color("#f2ede2"), stoneDark: new Color("#d8cfbc"), trim: new Color("#b0763a"),
     wood: new Color("#8a6a3a"), woodDark: new Color("#6b4f2a"), roof: new Color("#b0763a"), gold: new Color("#e8c05a"),
+  },
+  chinese: {
+    stone: new Color("#d9cfbc"), stoneDark: new Color("#b3a284"), trim: new Color("#b03a2e"),
+    wood: new Color("#7a4a2a"), woodDark: new Color("#5f3a22"), roof: new Color("#2e6b6b"), gold: new Color("#e8c05a"),
+  },
+  japanese: {
+    stone: new Color("#e9e4d8"), stoneDark: new Color("#c4bda9"), trim: new Color("#2e4a8c"),
+    wood: new Color("#6b4a2f"), woodDark: new Color("#4f3620"), roof: new Color("#3a4a6b"), gold: new Color("#e8c05a"),
+  },
+  aztec: {
+    stone: new Color("#8a7a5f"), stoneDark: new Color("#6b5d47"), trim: new Color("#2e7a4a"),
+    wood: new Color("#5f4a2a"), woodDark: new Color("#45351e"), roof: new Color("#7a2e22"), gold: new Color("#e8b64a"),
   },
 };
 
@@ -338,6 +350,9 @@ export function buildBuildingModels(): BuildingModels {
   const e = PALETTES.egyptian;
   const n = PALETTES.norse;
   const a = PALETTES.atlantean;
+  const c = PALETTES.chinese;
+  const j = PALETTES.japanese;
+  const z = PALETTES.aztec;
   return {
     house: buildHouse(),
     granary: buildGranary(),
@@ -369,6 +384,14 @@ export function buildBuildingModels(): BuildingModels {
     egyptianTemple: buildTemple(e),
     egyptianMonument: buildTower(e),
     egyptianMythic: buildFortress(e),
+    egyptianFarm: buildFarm(e),
+    egyptianWall: buildWall(e),
+    egyptianGate: buildGate(e),
+    egyptianTower: buildTower(e),
+    egyptianDock: buildDock(e),
+    egyptianWonder: buildWonder(e),
+    egyptianMigdol: buildFortress(e),
+    egyptianArmory: buildBarracks(e),
     // Norse: timber and thatch.
     norseTownCenter: buildTownCenter(n),
     norseHouse: buildHouse(n),
@@ -379,6 +402,14 @@ export function buildBuildingModels(): BuildingModels {
     norseSiegeWorkshop: buildFortress(n),
     norseTemple: buildTemple(n),
     norseMythic: buildFortress(n),
+    norseFarm: buildFarm(n),
+    norseWall: buildWall(n),
+    norseGate: buildGate(n),
+    norseTower: buildTower(n),
+    norseDock: buildDock(n),
+    norseWonder: buildWonder(n),
+    norseHillFort: buildFortress(n),
+    norseLonghouse: buildHouse(n),
     // Atlantean: white marble and bronze.
     atlanteanTownCenter: buildTownCenter(a),
     atlanteanHouse: buildHouse(a),
@@ -390,5 +421,64 @@ export function buildBuildingModels(): BuildingModels {
     atlanteanTemple: buildTemple(a),
     atlanteanMythic: buildFortress(a),
     atlanteanTitanGate: buildWonder(a),
+    atlanteanFarm: buildFarm(a),
+    atlanteanWall: buildWall(a),
+    atlanteanGate: buildGate(a),
+    atlanteanTower: buildTower(a),
+    atlanteanDock: buildDock(a),
+    atlanteanWonder: buildWonder(a),
+    atlanteanManor: buildHouse(a),
+    atlanteanPalace: buildFortress(a),
+    // Chinese: vermilion, gold and glazed teal tile.
+    chineseTownCenter: buildTownCenter(c),
+    chineseHouse: buildHouse(c),
+    chineseGranary: buildGranary(c),
+    chineseStorehouse: buildStorehouse(c),
+    chineseFarm: buildFarm(c),
+    chineseMarket: buildFortress(c),
+    chineseBarracks: buildBarracks(c),
+    chineseStable: buildBarracks(c),
+    chineseSiegeWorkshop: buildFortress(c),
+    chineseTemple: buildTemple(c),
+    chineseMythic: buildFortress(c),
+    chineseWall: buildWall(c),
+    chineseGate: buildGate(c),
+    chineseTower: buildTower(c),
+    chineseDock: buildDock(c),
+    chineseWonder: buildWonder(c),
+    // Japanese: indigo tile and vermilion shrine trim.
+    japaneseTownCenter: buildTownCenter(j),
+    japaneseHouse: buildHouse(j),
+    japaneseGranary: buildGranary(j),
+    japaneseStorehouse: buildStorehouse(j),
+    japaneseFarm: buildFarm(j),
+    japaneseMarket: buildFortress(j),
+    japaneseBarracks: buildBarracks(j),
+    japaneseStable: buildBarracks(j),
+    japaneseSiegeWorkshop: buildFortress(j),
+    japaneseTemple: buildTemple(j),
+    japaneseMythic: buildFortress(j),
+    japaneseWall: buildWall(j),
+    japaneseGate: buildGate(j),
+    japaneseTower: buildTower(j),
+    japaneseDock: buildDock(j),
+    japaneseWonder: buildWonder(j),
+    // Aztec: obsidian stone, jade trim and red roofs.
+    aztecTownCenter: buildTownCenter(z),
+    aztecHouse: buildHouse(z),
+    aztecGranary: buildGranary(z),
+    aztecStorehouse: buildStorehouse(z),
+    aztecFarm: buildFarm(z),
+    aztecMarket: buildFortress(z),
+    aztecBarracks: buildBarracks(z),
+    aztecStable: buildBarracks(z),
+    aztecSiegeWorkshop: buildFortress(z),
+    aztecTemple: buildTemple(z),
+    aztecMythic: buildFortress(z),
+    aztecWall: buildWall(z),
+    aztecGate: buildGate(z),
+    aztecTower: buildTower(z),
+    aztecDock: buildDock(z),
+    aztecWonder: buildWonder(z),
   };
 }

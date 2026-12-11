@@ -26,14 +26,20 @@ export interface CampaignUi {
   onNextMission: (() => void) | null;
   onRetry: (() => void) | null;
   onQuitToSelect: (() => void) | null;
-  showSelect(progress: number, difficulty: CampaignDifficulty, campaignId?: string): void;
+  showSelect(progress: number, difficulty: CampaignDifficulty, campaignId?: string, completedNote?: string): void;
   hideSelect(): void;
   showBriefing(index: number, progress: number): void;
   hideBriefing(): void;
   showLine(speaker: string, text: string, onNext: () => void): void;
   hideDialogue(): void;
   /** Plays closing cutscene lines: typed out, auto-advancing, then onDone. */
-  showCutsceneLines(lines: readonly { speaker: string; text: string }[], onDone: () => void): void;
+  showCutsceneLines(
+    lines: readonly { speaker: string; text: string }[],
+    onDone: () => void,
+    onLine?: (index: number, total: number) => void,
+  ): void;
+  /** Opt-in browser voice narration for dialogue lines. */
+  setVoiceEnabled(enabled: boolean): void;
   /** Slides the cinematic letterbox bars in or out. */
   setCutscene(active: boolean): void;
   /** Updates the persistent in-game objectives panel (empty hides it). */
@@ -52,6 +58,11 @@ export function createCampaignUi(): CampaignUi {
   const actsDiv = document.getElementById("campaign-acts")!;
   const backButton = document.getElementById("btn-campaign-back") as HTMLButtonElement;
   const continueButton = document.getElementById("btn-campaign-continue") as HTMLButtonElement;
+  const compendiumButton = document.getElementById("btn-compendium") as HTMLButtonElement;
+  const compendiumScreen = document.getElementById("compendium-screen")!;
+  const compendiumTitle = document.getElementById("compendium-title")!;
+  const compendiumEntries = document.getElementById("compendium-entries")!;
+  const compendiumClose = document.getElementById("btn-compendium-close") as HTMLButtonElement;
   const actTitle = document.getElementById("campaign-act-title")!;
   const pathDiv = document.getElementById("campaign-path")!;
   const routeTodo = document.getElementById("campaign-route-todo")!;
@@ -94,8 +105,37 @@ export function createCampaignUi(): CampaignUi {
   let typingDone = true;
   let currentLineText = "";
   let currentAutoAdvance = false;
+  /** Opt-in browser TTS narration (settings checkbox; off by default). */
+  let voiceEnabled = false;
+
+  function cancelSpeech(): void {
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      // Speech is decorative: never let it break dialogue.
+    }
+  }
+
+  /** Speaks one line in a per-speaker synthetic voice when narration is on. */
+  function speakLine(speaker: string, text: string): void {
+    if (!voiceEnabled) return;
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth || typeof SpeechSynthesisUtterance === "undefined") return;
+      synth.cancel();
+      let hash = 0;
+      for (const ch of speaker) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+      const utterance = new SpeechSynthesisUtterance(`${speaker}: ${text}`);
+      utterance.pitch = 0.7 + (hash % 5) * 0.18;
+      utterance.rate = 0.95 + (hash % 3) * 0.08;
+      synth.speak(utterance);
+    } catch {
+      // Speech is decorative: never let it break dialogue.
+    }
+  }
 
   function clearLineTimers(): void {
+    cancelSpeech();
     if (typingTimer !== null) {
       clearInterval(typingTimer);
       typingTimer = null;
@@ -136,6 +176,7 @@ export function createCampaignUi(): CampaignUi {
   /** Shows one line with a typewriter reveal; onAdvance fires on click/auto. */
   function playLine(speaker: string, text: string, autoAdvance: boolean, onAdvance: () => void): void {
     clearLineTimers();
+    speakLine(speaker, text);
     nextLine = onAdvance;
     currentLineText = text;
     currentAutoAdvance = autoAdvance;
@@ -178,6 +219,46 @@ export function createCampaignUi(): CampaignUi {
   continueButton.addEventListener("click", () => {
     result.showBriefing(Math.min(currentProgress, currentMissions().length - 1), currentProgress);
   });
+
+  function buildCompendium(): void {
+    const def = currentDef();
+    compendiumTitle.textContent = `${def.title} — Compendium`;
+    compendiumEntries.textContent = "";
+    const missions = currentMissions();
+    const loreMissions = missions.filter((m) => m.companion);
+    if (loreMissions.length === 0) {
+      const p = document.createElement("p");
+      p.textContent = "No lore entries yet for this campaign.";
+      compendiumEntries.appendChild(p);
+    }
+    for (const mission of loreMissions) {
+      const heading = document.createElement("h4");
+      const index = missions.indexOf(mission);
+      heading.textContent = `Mission ${index + 1}: ${mission.title}`;
+      const body = document.createElement("p");
+      body.textContent = mission.companion!;
+      compendiumEntries.append(heading, body);
+    }
+    const cultures = [...new Set(missions.map((m) => m.culture))];
+    for (const cultureId of cultures) {
+      const cult = culture(cultureId);
+      const heading = document.createElement("h4");
+      heading.textContent = `Pantheon: ${cult.name}`;
+      compendiumEntries.appendChild(heading);
+      for (const godId of cult.majorGods) {
+        const god = majorGod(godId);
+        const p = document.createElement("p");
+        p.textContent = `${god.name} — ${god.description}`;
+        compendiumEntries.appendChild(p);
+      }
+    }
+  }
+
+  compendiumButton.addEventListener("click", () => {
+    buildCompendium();
+    show(compendiumScreen);
+  });
+  compendiumClose.addEventListener("click", () => hide(compendiumScreen));
   for (const button of Array.from(difficultyBox.querySelectorAll<HTMLButtonElement>("button[data-difficulty]"))) {
     button.addEventListener("click", () => {
       const difficulty = button.dataset.difficulty as CampaignDifficulty;
@@ -442,7 +523,7 @@ export function createCampaignUi(): CampaignUi {
     onRetry: null,
     onQuitToSelect: null,
 
-    showSelect(progress, difficulty, campaignId) {
+    showSelect(progress, difficulty, campaignId, completedNote) {
       currentProgress = progress;
       currentDifficulty = difficulty;
       if (campaignId) currentCampaignId = campaignById(campaignId).id;
@@ -454,7 +535,11 @@ export function createCampaignUi(): CampaignUi {
       const next = Math.min(progress, missions.length - 1);
       selectedMission = next;
       selectedAct = missions[next]!.act;
-      progressLabel.textContent = `${Math.min(progress + 1, missions.length)} of ${missions.length} missions unlocked`;
+      progressLabel.textContent =
+        `${Math.min(progress + 1, missions.length)} of ${missions.length} missions unlocked` +
+        (completedNote ? ` · ${completedNote}` : "");
+      // A finished campaign gilds the chart behind the select screen.
+      selectScreen.classList.toggle("campaign-screen-prestige", Boolean(completedNote));
       continueButton.textContent = "Continue";
       renderDifficulty();
       renderActs();
@@ -506,7 +591,7 @@ export function createCampaignUi(): CampaignUi {
       hide(dialogueBox);
     },
 
-    showCutsceneLines(lines, onDone) {
+    showCutsceneLines(lines, onDone, onLine) {
       let index = 0;
       const step = (): void => {
         if (index >= lines.length) {
@@ -515,10 +600,17 @@ export function createCampaignUi(): CampaignUi {
           onDone();
           return;
         }
+        const lineIndex = index;
         const line = lines[index++]!;
+        onLine?.(lineIndex, lines.length);
         playLine(line.speaker, line.text, true, step);
       };
       step();
+    },
+
+    setVoiceEnabled(enabled) {
+      voiceEnabled = enabled;
+      if (!enabled) cancelSpeech();
     },
 
     setCutscene(active) {
@@ -559,6 +651,7 @@ export function createCampaignUi(): CampaignUi {
       clearLineTimers();
       hide(selectScreen);
       hide(briefingScreen);
+      hide(compendiumScreen);
       hide(dialogueBox);
       hide(endScreen);
       result.setCutscene(false);

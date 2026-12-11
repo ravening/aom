@@ -100,7 +100,7 @@ export class WorldView {
     this.sky.addTo(this.scene);
 
     this.terrainMesh = new TerrainMesh(terrain, seed);
-    this.scene.add(this.terrainMesh.mesh);
+    this.scene.add(this.terrainMesh.root);
 
     // The terrain ends at the map edge; the sea keeps going. A dark floor far
     // below keeps the water reading as deep sea out there instead of sky.

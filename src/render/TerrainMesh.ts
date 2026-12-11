@@ -7,9 +7,11 @@ import {
   Color,
   DynamicDrawUsage,
   Float32BufferAttribute,
+  Group,
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   NoColorSpace,
   PlaneGeometry,
@@ -18,12 +20,19 @@ import {
 } from "three";
 import { smoothBetween, tileableValueNoise, valueNoise } from "../sim/noise";
 import { Rng } from "../sim/rng";
+import type { FogOfWar } from "../sim/fog";
 import { terrainIndex, type Terrain } from "../sim/terrain";
 
 export class TerrainMesh {
   readonly mesh: Mesh;
+  /** Terrain + fog-of-war overlay, added to the scene as one root. */
+  readonly root = new Group();
   private readonly material: MeshStandardMaterial;
   private readonly geometry: PlaneGeometry;
+  private readonly fogGeometry: PlaneGeometry;
+  private readonly fogMaterial: MeshBasicMaterial;
+  private readonly fogColors: Float32BufferAttribute;
+  private fogVersion = -1;
   private readonly textures: Texture[] = [];
 
   constructor(terrain: Terrain, seed: number) {
@@ -62,6 +71,44 @@ export class TerrainMesh {
     this.mesh = new Mesh(this.geometry, this.material);
     this.mesh.receiveShadow = true;
     this.mesh.name = "terrain";
+
+    // Fog-of-war overlay: the same drape, raised a hand's breadth, with
+    // per-vertex alpha (unexplored darkest, explored mid, visible clear).
+    this.fogGeometry = new PlaneGeometry(width, width, terrain.cells, terrain.cells);
+    this.fogGeometry.rotateX(-Math.PI / 2);
+    const fogPositions = this.fogGeometry.getAttribute("position");
+    for (let i = 0; i < fogPositions.count; i++) {
+      fogPositions.setY(i, Math.max(terrain.heights[i]!, terrain.waterLevel + 0.05) + 0.15);
+    }
+    (fogPositions as Float32BufferAttribute).setUsage(DynamicDrawUsage);
+    const fogColourData = new Float32Array(fogPositions.count * 4);
+    for (let i = 0; i < fogPositions.count; i++) fogColourData[i * 4 + 3] = 0.8;
+    this.fogColors = new Float32BufferAttribute(fogColourData, 4);
+    (this.fogColors as Float32BufferAttribute).setUsage(DynamicDrawUsage);
+    this.fogGeometry.setAttribute("color", this.fogColors);
+    this.fogMaterial = new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+    const fogMesh = new Mesh(this.fogGeometry, this.fogMaterial);
+    fogMesh.name = "fog-of-war";
+    fogMesh.renderOrder = 2;
+    this.root.add(this.mesh, fogMesh);
+  }
+
+  /** Applies the current fog grid to the overlay (skipped when unchanged). */
+  setFog(fog: FogOfWar): void {
+    if (fog.version === this.fogVersion) return;
+    this.fogVersion = fog.version;
+    const row = fog.cols + 1;
+    const data = this.fogColors.array as Float32Array;
+    for (let i = 0; i < this.fogColors.count; i++) {
+      const ix = Math.min(i % row, fog.cols - 1);
+      const iz = Math.min(Math.floor(i / row), fog.rows - 1);
+      const state = fog.stateAt(ix, iz);
+      data[i * 4] = 0;
+      data[i * 4 + 1] = 0;
+      data[i * 4 + 2] = 0;
+      data[i * 4 + 3] = state === 2 ? 0 : state === 1 ? 0.42 : 0.8;
+    }
+    this.fogColors.needsUpdate = true;
   }
 
   /** Gives each corner its ground colour, in the map's theme. */
@@ -151,16 +198,21 @@ export class TerrainMesh {
    */
   refreshHeights(terrain: Terrain): void {
     const positions = this.geometry.getAttribute("position");
+    const fogPositions = this.fogGeometry.getAttribute("position");
     for (let i = 0; i < positions.count; i++) {
       positions.setY(i, terrain.heights[i]!);
+      fogPositions.setY(i, Math.max(terrain.heights[i]!, terrain.waterLevel + 0.05) + 0.15);
     }
     positions.needsUpdate = true;
+    fogPositions.needsUpdate = true;
     this.geometry.computeVertexNormals();
   }
 
   dispose(): void {
     this.geometry.dispose();
     this.material.dispose();
+    this.fogGeometry.dispose();
+    this.fogMaterial.dispose();
     for (const texture of this.textures) texture.dispose();
   }
 }
@@ -184,6 +236,9 @@ const GROUND_THEMES: Record<string, GroundPalette> = {
   norse: { seaBed: "#7d8a96", sand: "#c9c2ae", grassLight: "#6a8a5a", grassDark: "#46604a", dryGrass: "#8a9070", rock: "#8e8a82", rockDark: "#6f6b63", snow: "#eef1f3", snowLine: [3.2, 4.6] },
   atlantean: { seaBed: "#9a8a7a", sand: "#e8e0cc", grassLight: "#8ab06a", grassDark: "#5f8a4a", dryGrass: "#b8b06a", rock: "#a8a294", rockDark: "#8a8274", snow: "#f6f2e8", snowLine: [30, 31] },
   elysium: { seaBed: "#b8a86a", sand: "#f2e2a8", grassLight: "#c9c25a", grassDark: "#9a9440", dryGrass: "#e0cf7a", rock: "#b0a488", rockDark: "#948a72", snow: "#fff6d8", snowLine: [30, 31] },
+  chinese: { seaBed: "#8a9466", sand: "#e0d29a", grassLight: "#86b04e", grassDark: "#4a7a34", dryGrass: "#b8ac62", rock: "#8e887a", rockDark: "#6f6a5f", snow: "#eef1f3", snowLine: [8.3, 9.6] },
+  japanese: { seaBed: "#7d8a7a", sand: "#ddd2b2", grassLight: "#7cab5e", grassDark: "#42683e", dryGrass: "#a8a86e", rock: "#8e8a82", rockDark: "#6f6b63", snow: "#eef1f3", snowLine: [4.5, 6.2] },
+  aztec: { seaBed: "#8a8a62", sand: "#ddc99a", grassLight: "#84a84c", grassDark: "#4c7038", dryGrass: "#b5a664", rock: "#8a7a64", rockDark: "#6b5d47", snow: "#f6f1e3", snowLine: [30, 31] },
 };
 
 /** The ground colours of a theme, falling back to Greek. */
