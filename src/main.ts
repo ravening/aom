@@ -15,7 +15,6 @@ import { WorldView } from "./render/WorldView";
 import { heightAt } from "./sim/terrain";
 import { ComputerPlayer } from "./ai/ai";
 import { Campaign, type CampaignCallbacks } from "./campaign/campaign";
-import { MISSIONS } from "./campaign/missions";
 import { defaultSetup } from "./data/setup";
 import { createHud } from "./ui/hud";
 import { createLobby } from "./ui/lobby";
@@ -62,9 +61,41 @@ async function startSession(match: BuiltMatch, options: { replay?: boolean } = {
   sessionStarting = true;
   try {
     await buildSession(match, options);
+  } catch (error) {
+    // A failed start (no WebGL, a broken save, ...) must say so on screen.
+    // Leaving the menu button looking dead is the worst possible answer.
+    console.error(error);
+    reportStartError(error);
   } finally {
     sessionStarting = false;
   }
+}
+
+/** Tells the player why a match could not be built or loaded. */
+function reportStartError(error: unknown): void {
+  const raw = error instanceof Error ? error.message : String(error);
+  const detail = raw.includes("WebGL context")
+    ? "Your browser could not create a WebGL context, which the game needs to draw the world."
+    : raw;
+  if (session) {
+    hud.addChatMessage(`That did not work: ${detail}`, "system");
+    session.game.showPauseMenu();
+  } else {
+    hud.showError(`${detail}\nTry reloading the page. If your browser has WebGL disabled, enable it and try again.`);
+  }
+}
+
+/** Runs a match builder, reporting instead of throwing past the click handler. */
+function tryBuild(build: () => BuiltMatch, options: { replay?: boolean } = {}): void {
+  let match: BuiltMatch;
+  try {
+    match = build();
+  } catch (error) {
+    console.error(error);
+    reportStartError(error);
+    return;
+  }
+  void startSession(match, options);
 }
 
 /** Builds the world for a match behind the loading screen, then runs it. */
@@ -96,6 +127,16 @@ async function buildSession(match: BuiltMatch, options: { replay?: boolean } = {
   const game = new Game(view, match.world, unitsView, buildingsView, effectsView, hud, audio, match.setup, match.victory, hotkeys);
   game.match = match;
   game.setMinimap(minimap);
+  // Scenario triggers speak through the same dialogue box and objectives
+  // panel the campaign uses (paused while a line is up, like briefings).
+  game.onTriggerDialogue = (speaker, text) => {
+    game.paused = true;
+    campaignUi.showLine(speaker, text, () => {
+      campaignUi.hideDialogue();
+      game.paused = false;
+    });
+  };
+  game.onTriggerObjective = (text) => campaignUi.setObjectives([text]);
   // In a replay the recorded actions drive the computer players too, so no live AI runs.
   if (!options.replay) {
     const ais = match.setup.players
@@ -134,6 +175,7 @@ async function buildSession(match: BuiltMatch, options: { replay?: boolean } = {
       start,
       aiStart: match.startSpots[1] ?? start,
       match,
+      campaign,
       groundY: (x: number, z: number) => heightAt(match.terrain, x, z),
     };
   }
@@ -154,13 +196,23 @@ function disposeSession(): void {
   session.buildingsView.dispose();
   session.effectsView.dispose();
   session = null;
+  // The debug handle points at the torn-down match; drop it with the session.
+  delete (window as unknown as Record<string, unknown>).__pantheonClash;
 }
 
 /** Rebuilds a save from its start and plays the recorded action log back. */
 function startReplay(saveId: string): void {
   const save = listSaves().find((s) => s.id === saveId);
   if (!save) return;
-  const { match, actions } = replayMatch(save);
+  let rebuilt: ReturnType<typeof replayMatch>;
+  try {
+    rebuilt = replayMatch(save);
+  } catch (error) {
+    console.error(error);
+    reportStartError(error);
+    return;
+  }
+  const { match, actions } = rebuilt;
   void startSession(match, { replay: true }).then(() => {
     if (!session) return;
     const game = session.game;
@@ -237,7 +289,14 @@ const campaignCallbacks: CampaignCallbacks = {
 /** Builds and runs a campaign mission, wiring the campaign runner into the game loop. */
 function startCampaignMission(index: number): void {
   campaignMissionIndex = index;
-  const match = campaign.prepareMission(index);
+  let match: BuiltMatch;
+  try {
+    match = campaign.prepareMission(index);
+  } catch (error) {
+    console.error(error);
+    reportStartError(error);
+    return;
+  }
   campaignUi.hideSelect();
   campaignUi.hideBriefing();
   campaignUi.hideMissionEnd();
@@ -248,8 +307,9 @@ function startCampaignMission(index: number): void {
     game.campaignMode = true;
     game.tickHooks.push(() => {
       const result = campaign.tick(game.world);
-      if (result === "won") game.endMatch(true, "You held out until the very end.");
-      else if (result === "lost") game.endMatch(false, "The mission's hero has fallen.");
+      const title = campaign.currentMission?.title ?? "the mission";
+      if (result === "won") game.endMatch(true, `You completed ${title}.`);
+      else if (result === "lost") game.endMatch(false, `${title} has fallen. Rally and try again.`);
     });
     game.onGameEnd = (won) => {
       campaign.onVictory(won);
@@ -301,7 +361,7 @@ async function boot(): Promise<void> {
   btnEnter.addEventListener("click", () => {
     // ?seed=123 pins the quick-game map, for reproducible automated checks.
     const seedParam = Number(new URLSearchParams(window.location.search).get("seed")) || 0;
-    void startSession(buildMatch({ ...defaultSetup(), seed: seedParam }));
+    tryBuild(() => buildMatch({ ...defaultSetup(), seed: seedParam }));
   });
   btnCustom.addEventListener("click", () => {
     hud.hideTitle();
@@ -309,7 +369,7 @@ async function boot(): Promise<void> {
   });
   btnCampaign.addEventListener("click", () => {
     hud.hideTitle();
-    campaignUi.showSelect(campaign.progress);
+    campaignUi.showSelect(campaign.progress, campaign.campaignDifficulty, campaign.activeCampaignIdValue);
   });
   btnEditor.addEventListener("click", () => {
     hud.hideTitle();
@@ -317,7 +377,7 @@ async function boot(): Promise<void> {
   });
   editor.onPlay = (scenario) => {
     editor.hide();
-    void startSession(buildScenarioMatch(scenario));
+    tryBuild(() => buildScenarioMatch(scenario));
   };
   editor.onBack = () => {
     editor.hide();
@@ -339,7 +399,7 @@ async function boot(): Promise<void> {
 
   lobby.onStart = (setup) => {
     lobby.hide();
-    void startSession(buildMatch(setup));
+    tryBuild(() => buildMatch(setup));
   };
   lobby.onBack = () => {
     lobby.hide();
@@ -352,16 +412,21 @@ async function boot(): Promise<void> {
     hud.showTitle();
   };
   campaignUi.onStartMission = (index) => startCampaignMission(index);
+  campaignUi.onDifficultyChange = (difficulty) => campaign.setDifficulty(difficulty);
+  campaignUi.onCampaignChange = (id) => {
+    campaign.setActiveCampaign(id);
+    campaignUi.showSelect(campaign.progress, campaign.campaignDifficulty, id);
+  };
   campaignUi.onNextMission = () => {
     const next = campaignMissionIndex + 1;
-    if (next < MISSIONS.length) startCampaignMission(next);
+    if (next < campaign.missions.length) startCampaignMission(next);
   };
   campaignUi.onRetry = () => {
     if (campaignMissionIndex >= 0) startCampaignMission(campaignMissionIndex);
   };
   campaignUi.onQuitToSelect = () => {
     showTitle();
-    campaignUi.showSelect(campaign.progress);
+    campaignUi.showSelect(campaign.progress, campaign.campaignDifficulty, campaign.activeCampaignIdValue);
   };
 
   // HUD callbacks (wire once; they act on the current session).
@@ -423,21 +488,23 @@ async function boot(): Promise<void> {
     session?.view.setQuality(level as "low" | "medium" | "high");
     localStorage.setItem(QUALITY_KEY, level);
   };
-  hud.onCheatsToggle = (allowed) => {
+  hud.onCheatsToggle = () => {
     if (!session) return;
-    if (session.game.campaignMode) {
-      // The campaign is cheat-free by design (CHANNEL SURFING excepted); the
-      // pause-menu toggle must not quietly re-enable them mid-mission.
-      session.match.world.player(0).cheatsAllowed = false;
-      hud.addChatMessage("Cheat codes stay off during the campaign. (CHANNEL SURFING still works.)", "system");
-      return;
-    }
-    session.match.world.player(0).cheatsAllowed = allowed;
-    hud.addChatMessage(`Cheat codes ${allowed ? "allowed" : "disabled"} for this game.`, "system");
+    // Cheats are always on; the pause-menu toggle can never turn them off.
+    session.match.world.player(0).cheatsAllowed = true;
+    hud.setCheatsAllowed(true);
+    hud.addChatMessage("Cheat codes are always on.", "system");
   };
   hud.onSaveNamed = (name) => {
     if (!session) return;
-    saveGame(name, session.match);
+    try {
+      saveGame(name, session.match);
+    } catch (error) {
+      // Storage full or unavailable: say so and keep the save screen open.
+      console.error(error);
+      hud.addChatMessage("The game could not be saved (browser storage is full or unavailable).", "system");
+      return;
+    }
     hud.hideSaveLoad();
     hud.addChatMessage(`Game saved as "${name}".`, "system");
     session.game.paused = false;
@@ -445,8 +512,7 @@ async function boot(): Promise<void> {
   };
   hud.onLoadPicked = (id) => {
     closeSaveLoad();
-    const match = loadGame(id);
-    void startSession(match);
+    tryBuild(() => loadGame(id));
   };
   hud.onWatchReplay = (id) => {
     closeSaveLoad();
@@ -484,4 +550,16 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-void boot();
+void boot().catch((error: unknown) => {
+  // Boot failed before the HUD could report it (missing element, blocked
+  // storage, ...). Write straight into the error screen so the player sees
+  // a message instead of a loading card that never finishes.
+  console.error(error);
+  const detail = error instanceof Error ? error.message : String(error);
+  const screen = document.getElementById("error-screen");
+  const message = document.getElementById("error-message");
+  document.getElementById("loading-screen")?.classList.add("hidden");
+  document.getElementById("title-screen")?.classList.add("hidden");
+  if (message) message.textContent = `${detail}\nTry reloading the page.`;
+  screen?.classList.remove("hidden");
+});

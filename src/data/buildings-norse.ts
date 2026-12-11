@@ -27,6 +27,10 @@ export const NORSE_BUILDINGS: readonly BuildingDef[] = [
     roles: ["dropOff"], accepts: ["food"], armor: { hack: 0, pierce: 0, crush: 8 }, model: "farm",
   },
   {
+    id: "norse-market", name: "Market", cost: { wood: 130 }, buildTime: 16, hitPoints: 700, radius: 2.0,
+    roles: ["dropOff", "technology"], accepts: ["food", "wood", "gold"], armor: { hack: 0, pierce: 0, crush: 8 }, model: "norseMarket",
+  },
+  {
     id: "norse-barracks", name: "Barracks", cost: { wood: 80 }, buildTime: 14, hitPoints: 900, radius: 2.0,
     roles: ["production", "military"], trains: ["norse-berserk", "norse-throwing-axeman"],
     armor: { hack: 0, pierce: 0, crush: 8 }, model: "norseBarracks",
@@ -55,6 +59,10 @@ export const NORSE_BUILDINGS: readonly BuildingDef[] = [
   {
     id: "norse-wall", name: "Wall", cost: { wood: 4 }, buildTime: 3, hitPoints: 300, radius: 0.7,
     roles: ["military"], armor: { hack: 0, pierce: 0, crush: 12 }, model: "wall",
+  },
+  {
+    id: "norse-gate", name: "Gate", cost: { wood: 14 }, buildTime: 5, hitPoints: 280, radius: 1.1,
+    roles: ["military"], armor: { hack: 0, pierce: 0, crush: 12 }, gate: true, model: "gate",
   },
   {
     id: "norse-tower", name: "Tower", cost: { wood: 100 }, buildTime: 18, hitPoints: 800, radius: 1.3,

@@ -15,8 +15,19 @@ export interface PathPoint {
   z: number;
 }
 
+/** An additional per-player cell test (for example, an enemy gate footprint). */
+export type CellBlockedPredicate = (cx: number, cz: number) => boolean;
+
 /** How much water depth a unit may wade through. */
 const WADE_CLEARANCE = 0.45;
+/**
+ * A cell's lowest corner must clear this much water. Units walk cell to
+ * cell past the corners, so a centre-only check let feet dip to the water
+ * surface on sloping shores. 0.15 keeps feet at or above the wave zone
+ * without sealing off every narrow shoreline path (and the towns and
+ * resources that depend on them) the way a full 0.45 corner rule did.
+ */
+const CORNER_CLEARANCE = 0.15;
 /** Steepest slope a unit may walk on: steep hills yes, sheer cliffs no. */
 const MAX_SLOPE = 2.5;
 /** Extra room around a prop that counts as blocked, so diagonal gaps between cells cannot be slipped through. */
@@ -66,15 +77,29 @@ export class PathGrid {
     this.blocked = new Uint8Array(this.cols * this.rows);
     this.sailable = new Uint8Array(this.cols * this.rows);
 
+    const vertexRow = terrain.cells + 1;
     for (let cz = 0; cz < this.rows; cz++) {
       for (let cx = 0; cx < this.cols; cx++) {
         const x = this.minX + (cx + 0.5) * this.cellSize;
         const z = this.minZ + (cz + 0.5) * this.cellSize;
-        const height = heightAt(terrain, x, z);
-        if (height < terrain.waterLevel + WADE_CLEARANCE) this.blocked[cz * this.cols + cx] = WATER_BLOCKED;
+        // Classify by centre AND lowest corner: a unit may stand anywhere
+        // in the cell, and along a sloping shore the edge facing the water
+        // dips well below the centre height. Centre-only checks left
+        // "walkable" shoreline cells whose edges sat in the wave zone, so
+        // marching units visibly waded with feet at the water surface.
+        // Bilinear ground inside a cell never drops below its lowest corner.
+        const corner = cz * vertexRow + cx;
+        const lowest = Math.min(
+          terrain.heights[corner]!,
+          terrain.heights[corner + 1]!,
+          terrain.heights[corner + vertexRow]!,
+          terrain.heights[corner + vertexRow + 1]!,
+        );
+        if (heightAt(terrain, x, z) < terrain.waterLevel + WADE_CLEARANCE || lowest < terrain.waterLevel + CORNER_CLEARANCE)
+          this.blocked[cz * this.cols + cx] = WATER_BLOCKED;
         else if (slopeAt(terrain, x, z) > MAX_SLOPE) this.blocked[cz * this.cols + cx] = SLOPE_BLOCKED;
         // Ships sail on water at least ~0.7 deep, away from the very edge of the map.
-        if (height < terrain.waterLevel - 0.7 && cx > 1 && cz > 1 && cx < this.cols - 2 && cz < this.rows - 2) {
+        if (heightAt(terrain, x, z) < terrain.waterLevel - 0.7 && cx > 1 && cz > 1 && cx < this.cols - 2 && cz < this.rows - 2) {
           this.sailable[cz * this.cols + cx] = 1;
         }
       }
@@ -257,15 +282,22 @@ export class PathGrid {
     };
   }
 
-  isBlockedCell(cx: number, cz: number): boolean {
+  isBlockedCell(cx: number, cz: number, extraBlocked?: CellBlockedPredicate): boolean {
     if (cx < 0 || cz < 0 || cx >= this.cols || cz >= this.rows) return true;
-    return this.blocked[this.cellIndex(cx, cz)] !== FREE;
+    return this.blocked[this.cellIndex(cx, cz)] !== FREE || (extraBlocked?.(cx, cz) ?? false);
   }
 
   /** True when a unit may stand at this world position. */
-  isBlockedWorld(x: number, z: number): boolean {
+  isBlockedWorld(x: number, z: number, extraBlocked?: CellBlockedPredicate): boolean {
     const { cx, cz } = this.cellAt(x, z);
-    return this.isBlockedCell(cx, cz);
+    return this.isBlockedCell(cx, cz, extraBlocked);
+  }
+
+  /** True when this world position is in a water-blocked cell (sea or shore). */
+  isWaterBlockedWorld(x: number, z: number): boolean {
+    const { cx, cz } = this.cellAt(x, z);
+    if (cx < 0 || cz < 0 || cx >= this.cols || cz >= this.rows) return true;
+    return this.blocked[this.cellIndex(cx, cz)] === WATER_BLOCKED;
   }
 
   /** True when a ship may sail at this world position. */
@@ -385,12 +417,12 @@ export class PathGrid {
    * walkable, and a diagonal step may not squeeze between two blocked cells.
    * Pathfinding and land connectivity both use this, so they agree.
    */
-  private canStep(cx: number, cz: number, dx: number, dz: number): boolean {
+  private canStep(cx: number, cz: number, dx: number, dz: number, extraBlocked?: CellBlockedPredicate): boolean {
     const nx = cx + dx;
     const nz = cz + dz;
     if (nx < 0 || nz < 0 || nx >= this.cols || nz >= this.rows) return false;
-    if (this.blocked[nz * this.cols + nx] !== FREE) return false;
-    if (dx !== 0 && dz !== 0 && (this.blocked[cz * this.cols + nx] !== FREE || this.blocked[nz * this.cols + cx] !== FREE)) {
+    if (this.isBlockedCell(nx, nz, extraBlocked)) return false;
+    if (dx !== 0 && dz !== 0 && (this.isBlockedCell(cx, nz, extraBlocked) || this.isBlockedCell(nx, cz, extraBlocked))) {
       return false;
     }
     return true;
@@ -494,6 +526,31 @@ export class PathGrid {
     return false;
   }
 
+  /** Every cell index reachable on foot from a world position (one BFS). */
+  reachableCells(x: number, z: number): Set<number> {
+    const reached = new Set<number>();
+    const start = this.nearestFree(x, z, 8);
+    if (!start) return reached;
+    const queue: number[] = [this.cellIndex(start.cx, start.cz)];
+    reached.add(queue[0]!);
+    while (queue.length > 0) {
+      const cell = queue.pop()!;
+      const cx = cell % this.cols;
+      const cz = Math.floor(cell / this.cols);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          if (!this.canStep(cx, cz, dx, dz)) continue;
+          const n = (cz + dz) * this.cols + cx + dx;
+          if (reached.has(n)) continue;
+          reached.add(n);
+          queue.push(n);
+        }
+      }
+    }
+    return reached;
+  }
+
   /**
    * The walkable cell nearest to (x, z) that is connected to (anchorX, anchorZ),
    * or null when the anchor is blocked. Used to keep starting towns on the main
@@ -561,16 +618,16 @@ export class PathGrid {
    * Finds the nearest walkable cell to a world position, searching outwards.
    * Returns null when nothing walkable is within a few cells.
    */
-  nearestFree(x: number, z: number, maxRadius = 8): { cx: number; cz: number } | null {
+  nearestFree(x: number, z: number, maxRadius = 8, extraBlocked?: CellBlockedPredicate): { cx: number; cz: number } | null {
     const { cx, cz } = this.cellAt(x, z);
-    if (!this.isBlockedCell(cx, cz)) return { cx, cz };
+    if (!this.isBlockedCell(cx, cz, extraBlocked)) return { cx, cz };
     for (let ring = 1; ring <= maxRadius; ring++) {
       for (let dz = -ring; dz <= ring; dz++) {
         for (let dx = -ring; dx <= ring; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
           const nx = cx + dx;
           const nz = cz + dz;
-          if (!this.isBlockedCell(nx, nz)) return { cx: nx, cz: nz };
+          if (!this.isBlockedCell(nx, nz, extraBlocked)) return { cx: nx, cz: nz };
         }
       }
     }
@@ -632,9 +689,9 @@ export class PathGrid {
    * coordinates (start and target included), already smoothed with
    * line-of-sight, or null when no path exists.
    */
-  findPath(fromX: number, fromZ: number, toX: number, toZ: number): PathPoint[] | null {
-    const start = this.nearestFree(fromX, fromZ);
-    const goal = this.nearestFree(toX, toZ);
+  findPath(fromX: number, fromZ: number, toX: number, toZ: number, extraBlocked?: CellBlockedPredicate): PathPoint[] | null {
+    const start = this.nearestFree(fromX, fromZ, 8, extraBlocked);
+    const goal = this.nearestFree(toX, toZ, 8, extraBlocked);
     if (!start || !goal) return null;
 
     const total = this.cols * this.rows;
@@ -663,7 +720,7 @@ export class PathGrid {
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (dx === 0 && dz === 0) continue;
-          if (!this.canStep(cx, cz, dx, dz)) continue;
+          if (!this.canStep(cx, cz, dx, dz, extraBlocked)) continue;
           const nx = cx + dx;
           const nz = cz + dz;
           const index = this.cellIndex(nx, nz);
@@ -701,23 +758,25 @@ export class PathGrid {
     points[0] = { x: fromX, z: fromZ };
     // End at the exact clicked point only when it is walkable; otherwise the
     // snapped cell centre is the last waypoint and the unit stops just outside.
-    if (!this.isBlockedWorld(toX, toZ)) {
+    if (!this.isBlockedWorld(toX, toZ, extraBlocked)) {
       points[points.length - 1] = { x: toX, z: toZ };
     }
 
-    return smoothPath(this, points);
+    return smoothPath(this, points, extraBlocked);
   }
 
   /**
    * True when a straight line between two points stays on walkable cells.
    * Samples along the line, so it is safe after smoothing.
    */
-  hasLineOfSight(ax: number, az: number, bx: number, bz: number): boolean {
+  hasLineOfSight(ax: number, az: number, bx: number, bz: number, extraBlocked?: CellBlockedPredicate): boolean {
     const distance = Math.hypot(bx - ax, bz - az);
-    const steps = Math.max(1, Math.ceil(distance / (this.cellSize * 0.4)));
+    // Sample densely enough that a straight shortcut cannot clip the corner
+    // of a blocked (e.g. water) cell between two samples.
+    const steps = Math.max(1, Math.ceil(distance / (this.cellSize * 0.22)));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      if (this.isBlockedWorld(ax + (bx - ax) * t, az + (bz - az) * t)) return false;
+      if (this.isBlockedWorld(ax + (bx - ax) * t, az + (bz - az) * t, extraBlocked)) return false;
     }
     return true;
   }
@@ -746,7 +805,7 @@ function smoothWaterPath(grid: PathGrid, points: PathPoint[]): PathPoint[] {
 }
 
 /** Removes waypoints that can be skipped by a straight walkable line. */
-function smoothPath(grid: PathGrid, points: PathPoint[]): PathPoint[] {
+function smoothPath(grid: PathGrid, points: PathPoint[], extraBlocked?: CellBlockedPredicate): PathPoint[] {
   if (points.length <= 2) return points;
   const result: PathPoint[] = [points[0]!];
   let anchor = 0;
@@ -754,7 +813,7 @@ function smoothPath(grid: PathGrid, points: PathPoint[]): PathPoint[] {
   while (i < points.length) {
     const a = points[anchor]!;
     const b = points[i]!;
-    if (grid.hasLineOfSight(a.x, a.z, b.x, b.z)) {
+    if (grid.hasLineOfSight(a.x, a.z, b.x, b.z, extraBlocked)) {
       i++;
     } else {
       const previous = points[i - 1]!;

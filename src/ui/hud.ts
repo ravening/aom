@@ -37,6 +37,7 @@ export interface TopBarState {
 
 export interface Hud {
   setProgress(fraction: number, label: string): void;
+  showLoading(): void;
   hideLoading(): void;
   showTitle(): void;
   hideTitle(): void;
@@ -78,7 +79,15 @@ export interface Hud {
   /** Hides the end screen (keep watching the map). */
   hideEnd(): void;
   /** Shows the god-power buttons in the top bar. */
-  renderPowerBar(powers: readonly { id: string; name: string; available: boolean; targeting: boolean }[], onClick: (powerId: string) => void): void;
+  renderPowerBar(powers: readonly { id: string; name: string; available: boolean; targeting: boolean; instant: boolean }[], onClick: (powerId: string) => void): void;
+  /** Shows Pandora's Box: the powers on offer, what to do, and the callbacks. */
+  showPandoraBox(
+    candidates: readonly { id: string; name: string; description: string; targeting: boolean }[],
+    hint: string,
+    onPick: (powerId: string) => void,
+    onClose: () => void,
+  ): void;
+  hidePandoraBox(): void;
   /** Called when the player enters the world from the title screen. */
   onEnter: (() => void) | null;
   /** Called when the player turns the music on or off. */
@@ -177,6 +186,10 @@ export function createHud(): Hud {
   const godChoice = element("god-choice");
   const godChoiceTitle = element("god-choice-title");
   const godChoiceOptions = element("god-choice-options");
+  const pandoraBox = element("pandora-box");
+  const pandoraHint = element("pandora-hint");
+  const pandoraOptions = element("pandora-options");
+  const btnPandoraClose = element<HTMLButtonElement>("btn-pandora-close");
   const powerBar = element("power-bar");
   const endScreen = element("end-screen");
   const endTitle = element("end-title");
@@ -230,8 +243,15 @@ export function createHud(): Hud {
     onVolumeChange: null,
 
     setProgress(fraction, label) {
+      // Reporting progress also brings the loading screen up, so starting a
+      // match never looks like the menu button did nothing.
+      loading.classList.remove("hidden");
       progressBar.style.width = `${Math.round(fraction * 100)}%`;
       progressLabel.textContent = label;
+    },
+
+    showLoading() {
+      loading.classList.remove("hidden");
     },
 
     hideLoading() {
@@ -239,7 +259,14 @@ export function createHud(): Hud {
     },
 
     showTitle() {
+      pandoraBox.classList.add("hidden");
       title.classList.remove("hidden");
+      // The settings dropdown is a per-match panel; do not leave it open
+      // behind the title screen to reappear at the next match.
+      settingsPanel.classList.add("hidden");
+      if (settingsPanel.contains(document.activeElement)) {
+        (document.activeElement as HTMLElement).blur();
+      }
     },
 
     hideTitle() {
@@ -449,17 +476,63 @@ export function createHud(): Hud {
 
     renderPowerBar(powers, onClick) {
       powerBar.textContent = "";
-      for (const power of powers) {
+      // Exactly four slots, as in the original: major god, then a minor-god
+      // power for each age. Empty slots stay visible so the bar's shape is
+      // stable and remaining powers are easy to see at a glance.
+      for (let slot = 0; slot < 4; slot++) {
+        const power = powers[slot];
+        if (!power) {
+          const empty = document.createElement("span");
+          empty.className = "power-slot empty";
+          empty.title = "Advance an age to earn a god power for this slot";
+          empty.textContent = "·";
+          powerBar.appendChild(empty);
+          continue;
+        }
         const el = document.createElement("button");
         el.type = "button";
-        el.className = "power-button";
+        el.className = "power-button power-slot";
         el.textContent = power.name;
         el.disabled = !power.available;
-        el.title = power.available ? "Click, then click a target" : "Already used";
+        el.title = power.available
+          ? power.instant
+            ? "Click to cast now"
+            : "Click, then click a target"
+          : "Already used — DIVINE INTERVENTION restores it (cheats on)";
         if (power.targeting) el.classList.add("targeting");
         el.addEventListener("click", () => onClick(power.id));
         powerBar.appendChild(el);
       }
+    },
+
+    showPandoraBox(candidates, hint, onPick, onClose) {
+      pandoraHint.textContent = hint;
+      pandoraOptions.textContent = "";
+      for (const candidate of candidates) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "god-card pandora-card";
+        const name = document.createElement("span");
+        name.className = "god-name";
+        name.textContent = candidate.name;
+        const desc = document.createElement("span");
+        desc.className = "god-power";
+        desc.textContent = candidate.description;
+        const kind = document.createElement("span");
+        kind.className = "god-power";
+        kind.textContent = candidate.targeting ? "Targeted — click, then click the world." : "Instant — click to cast.";
+        card.appendChild(name);
+        card.appendChild(desc);
+        card.appendChild(kind);
+        card.addEventListener("click", () => onPick(candidate.id));
+        pandoraOptions.appendChild(card);
+      }
+      btnPandoraClose.onclick = () => onClose();
+      pandoraBox.classList.remove("hidden");
+    },
+
+    hidePandoraBox() {
+      pandoraBox.classList.add("hidden");
     },
 
     addChatMessage(text, kind = "player") {
@@ -490,7 +563,9 @@ export function createHud(): Hud {
 
     showPause(cheatsAllowed, quality) {
       pauseOpen = true;
-      chkCheats.checked = cheatsAllowed;
+      // Cheats are always on, in every mode; the checkbox only ever shows that.
+      void cheatsAllowed;
+      chkCheats.checked = true;
       selQualityPause.value = quality;
       selQuality.value = quality;
       pauseMenu.classList.remove("hidden");
@@ -499,6 +574,12 @@ export function createHud(): Hud {
     hidePause() {
       pauseOpen = false;
       pauseMenu.classList.add("hidden");
+      // A control left focused inside the hidden menu would keep eating
+      // keyboard input during play (a focused select jumps options on
+      // letter keys). Hand focus back to the body with the panel.
+      if (document.activeElement === selQualityPause || document.activeElement === chkCheats) {
+        (document.activeElement as HTMLElement).blur();
+      }
     },
 
     get isPauseOpen() {
@@ -677,7 +758,9 @@ export function createHud(): Hud {
     },
 
     setCheatsAllowed(allowed) {
-      chkCheats.checked = allowed;
+      // Cheats can never be turned off; the checkbox always shows on.
+      void allowed;
+      chkCheats.checked = true;
     },
   };
 
@@ -685,6 +768,9 @@ export function createHud(): Hud {
   musicButton.addEventListener("click", () => api.onToggleMusic?.());
   settingsButton.addEventListener("click", () => {
     settingsPanel.classList.toggle("hidden");
+    if (settingsPanel.classList.contains("hidden") && settingsPanel.contains(document.activeElement)) {
+      (document.activeElement as HTMLElement).blur();
+    }
   });
 
   // Pause menu and the other overlays.
@@ -709,15 +795,36 @@ export function createHud(): Hud {
   selQuality.addEventListener("change", () => {
     selQualityPause.value = selQuality.value;
     qualityChanged();
+    // Give the keyboard back to the game: a focused select would otherwise
+    // jump options on the next letter key (h/l/m) and change the setting.
+    selQuality.blur();
   });
   selQualityPause.addEventListener("change", () => {
     selQuality.value = selQualityPause.value;
     qualityChanged();
+    selQualityPause.blur();
   });
   btnDoSave.addEventListener("click", () => {
     const name = saveName.value.trim();
     if (name.length > 0) api.onSaveNamed?.(name);
   });
+  saveName.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      btnDoSave.click();
+    }
+  });
+
+  // A button clicked with the mouse must not keep keyboard focus: pressing
+  // Space during play would re-click it (House, Gather, Music, ...).
+  // Keyboard-activated clicks have detail 0 and keep their focus.
+  document.addEventListener("click", (event) => {
+    if (event.detail === 0) return;
+    const button = (event.target as HTMLElement | null)?.closest?.("button");
+    if (button instanceof HTMLButtonElement) button.blur();
+  });
+
+  element<HTMLButtonElement>("btn-error-reload").addEventListener("click", () => window.location.reload());
 
   const volumes = (): void => {
     api.onVolumeChange?.(volMusic.valueAsNumber / 100, volSound.valueAsNumber / 100);
@@ -730,8 +837,14 @@ export function createHud(): Hud {
   const savedSound = localStorage.getItem("pantheon-clash.vol-sound");
   if (savedMusic !== null) volMusic.value = savedMusic;
   if (savedSound !== null) volSound.value = savedSound;
-  volMusic.addEventListener("change", () => localStorage.setItem("pantheon-clash.vol-music", volMusic.value));
-  volSound.addEventListener("change", () => localStorage.setItem("pantheon-clash.vol-sound", volSound.value));
+  volMusic.addEventListener("change", () => {
+    localStorage.setItem("pantheon-clash.vol-music", volMusic.value);
+    volMusic.blur();
+  });
+  volSound.addEventListener("change", () => {
+    localStorage.setItem("pantheon-clash.vol-sound", volSound.value);
+    volSound.blur();
+  });
 
   chatForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -739,8 +852,15 @@ export function createHud(): Hud {
     if (text.length > 0) api.onChatSubmit?.(text);
     api.closeChat();
   });
-  // Keys typed into the chat box must not steer the camera.
-  chatInput.addEventListener("keydown", (event) => event.stopPropagation());
+  // Keys typed into the chat box must not steer the camera. Escape closes
+  // the box (Enter submits it via the form).
+  chatInput.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      api.closeChat();
+    }
+  });
 
   return api;
 }

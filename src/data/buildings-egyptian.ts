@@ -76,6 +76,10 @@ export const EGYPTIAN_BUILDINGS: readonly BuildingDef[] = [
     roles: ["military"], armor: { hack: 0, pierce: 0, crush: 15 }, model: "wall",
   },
   {
+    id: "egyptian-gate", name: "Gate", cost: { wood: 15 }, buildTime: 6, hitPoints: 350, radius: 1.1,
+    roles: ["military"], armor: { hack: 0, pierce: 0, crush: 15 }, gate: true, model: "gate",
+  },
+  {
     id: "egyptian-tower", name: "Tower", cost: { wood: 120 }, buildTime: 20, hitPoints: 1100, radius: 1.3,
     roles: ["military"], attack: { damage: 9, type: "pierce", range: 10, rate: 1.7 }, garrisonCapacity: 4,
     armor: { hack: 0, pierce: 0, crush: 12 }, model: "tower",

@@ -11,7 +11,7 @@ await page.goto(address, { waitUntil: "load" });
 await page.waitForSelector("#title-screen:not(.hidden)", { timeout: 30000 });
 await page.click("#btn-enter");
 await page.mouse.move(480, 280);
-await page.mouse.wheel(0, -900);
+await page.mouse.wheel(0, 900);
 await page.waitForTimeout(2500);
 
 const info = await page.evaluate(() => {

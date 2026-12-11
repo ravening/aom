@@ -108,6 +108,7 @@ export class Input {
     window.addEventListener("pointerup", this.onPointerUp);
     window.addEventListener("dblclick", this.onDoubleClick);
     window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("contextmenu", this.onContextMenu);
   }
 
   detach(): void {
@@ -116,7 +117,30 @@ export class Input {
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("dblclick", this.onDoubleClick);
     window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("contextmenu", this.onContextMenu);
   }
+
+  /** True when the key event is aimed at a text field, select or slider. */
+  static isFormTarget(event: KeyboardEvent): boolean {
+    const target = event.target;
+    return (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    );
+  }
+
+  /**
+   * Suppresses the browser menu over the HUD during play (right-clicking a
+   * panel must not pop the menu up over the game). Form fields keep theirs.
+   */
+  private readonly onContextMenu = (event: MouseEvent): void => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (target.closest("input, textarea, select")) return;
+    if (target.closest("#hud")) event.preventDefault();
+  };
 
   /** Everything under a screen point: the player's unit, a building, and the ground. */
   hitAt(screenX: number, screenY: number, additive: boolean): ClickHit {
@@ -354,19 +378,36 @@ export class Input {
   };
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (this.hud.isChatOpen) return; // the chat input handles its own keys
     const hk = this.hotkeys;
+    // While the chat box is open the only game key that matters is Escape,
+    // which closes it (the chat input also handles Escape itself; this covers
+    // the case where focus has moved to another control while chat is open,
+    // which used to trap the keyboard with no way out).
+    if (this.hud.isChatOpen) {
+      if (hk.matches("pause", event)) {
+        event.preventDefault();
+        this.hud.closeChat();
+      }
+      return;
+    }
+    // Keys typed into a form control (save-name box, settings selects and
+    // sliders, lobby/editor fields) belong to that control: letters must not
+    // jump a focused <select> to another option or fire game hotkeys behind
+    // an overlay. Escape still toggles the pause menu.
+    if (Input.isFormTarget(event)) {
+      if (hk.matches("pause", event)) this.handlers.onTogglePause();
+      return;
+    }
     // In a replay only pause and score stay live.
     if (!this.enabled && !hk.matches("pause", event) && !hk.matches("score", event)) return;
 
-    if (hk.matches("chat", event) && !this.hud.isChatOpen) {
+    if (hk.matches("chat", event)) {
       event.preventDefault();
       this.hud.openChat();
       return;
     }
     if (hk.matches("pause", event)) {
-      if (this.hud.isChatOpen) this.hud.closeChat();
-      else this.handlers.onTogglePause();
+      this.handlers.onTogglePause();
       return;
     }
     if (hk.matches("score", event)) {

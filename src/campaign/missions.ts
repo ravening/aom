@@ -7,8 +7,9 @@
  */
 import type { MapSize } from "../data/setup";
 import type { Age } from "../sim/player";
+import type { TriggerDef } from "../sim/triggers";
 
-export type MissionType = "conquest" | "escort" | "wonder" | "survive";
+export type MissionType = "conquest" | "escort" | "wonder" | "survive" | "roleplay";
 
 export interface BriefingLine {
   readonly speaker: string;
@@ -41,9 +42,21 @@ export interface Mission {
   /** Extra heroes the player starts with (our campaign heroes). */
   readonly startHeroes?: readonly string[];
   readonly startAge?: Age;
+  /** Mid-mission scripted beats, evaluated by the trigger engine. */
+  readonly triggers?: readonly TriggerDef[];
   readonly enemyCulture?: string;
   readonly enemyCount?: number;
   readonly revealMap?: boolean;
+  /** Hero-only/role-playing section: no economy, only the named party. */
+  readonly heroOnly?: boolean;
+  /** Role-playing objective: win when every unit of this def is gone. */
+  readonly objectiveUnit?: string;
+  /** Enemy major god (defaults to Zeus). */
+  readonly enemyGod?: string;
+  /** Compendium lore shown on the mission card. */
+  readonly companion?: string;
+  /** Resources granted to the player at mission start. */
+  readonly startResources?: { readonly food?: number; readonly wood?: number; readonly gold?: number; readonly favor?: number };
 }
 
 const AL = "Althea";
@@ -68,6 +81,17 @@ export const MISSIONS: readonly Mission[] = [
     ],
     objectives: ["Build a Barracks and train soldiers.", "Destroy the enemy Town Center."],
     startHeroes: ["greek-jason"],
+    triggers: [
+      {
+        id: "g1-raid-warning",
+        once: true,
+        condition: { type: "timer", afterSeconds: 40 },
+        actions: [
+          { type: "dialogue", speaker: "Bromios", text: "More raiders crest the ridge — to arms, and keep Jason standing!" },
+          { type: "giveResources", owner: 0, food: 100 },
+        ],
+      },
+    ],
   },
   {
     id: "g2", act: 1, title: "The Wolf's Tooth", culture: "greek", majorGod: "hades", mapId: "anatolia", size: "small",

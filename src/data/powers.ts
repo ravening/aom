@@ -24,7 +24,13 @@ export type PowerKind =
   | "tornado" // a spinning funnel that moves and tears things apart
   | "transform" // the target unit is transformed into a stronger one
   | "favor" // favor trickles in for a while
-  | "drain"; // damage over time in an area (plague of serpents)
+  | "drain" // damage over time in an area (plague of serpents)
+  | "implode" // a vacuum that crushes everything near its centre
+  | "valor" // own soldiers in an area rise as heroes for a while
+  | "traitor" // steal control of the target enemy unit
+  | "chaos" // enemy units in an area turn neutral and lash out wildly
+  | "tartarian" // a gate from Tartarus vomits myth units at the target
+  | "hesperides"; // a golden tree that births Dryads
 
 export interface GodPower {
   readonly id: string;
@@ -88,6 +94,16 @@ export const GOD_POWERS: readonly GodPower[] = [
   { id: "shockwave", name: "Shockwave", description: "A blast of force radiates from the target, hurling units and damaging buildings.", target: "ground", kind: "tornado", amount: 140, radius: 9 },
   { id: "vortex", name: "Vortex", description: "A swirling vortex whisks your units in the area to the target spot.", target: "ground", kind: "teleport", radius: 7 },
   { id: "deconstruct", name: "Deconstruct", description: "Buildings in the target area are torn apart.", target: "ground", kind: "earthquake", amount: 400, radius: 7 },
+  // ---- Atlantean powers that were missing (Titans roster, 48 total) ----
+  { id: "gaia-forest", name: "Gaia Forest", description: "A forest springs up at the target spot; its trees walk and fight for you.", target: "ground", kind: "summon", unitId: "living-tree", amount: 3 },
+  { id: "spider-lair", name: "Spider Lair", description: "Spider eggs hatch at the target spot into a brood of hunters.", target: "ground", kind: "summon", unitId: "spider", amount: 4 },
+  { id: "valor", name: "Valor", description: "Your soldiers in the area rise as heroes for a while.", target: "ground", kind: "valor", amount: 60, radius: 7 },
+  { id: "carnivora", name: "Carnivora", description: "Giant man-eating plants erupt and devour enemies near the target.", target: "ground", kind: "summon", unitId: "carnivora", amount: 2 },
+  { id: "traitor", name: "Traitor", description: "Steal control of the target enemy unit, permanently.", target: "unit", kind: "traitor" },
+  { id: "chaos", name: "Chaos", description: "Enemy units in the area turn wild and attack anything near them.", target: "ground", kind: "chaos", radius: 7 },
+  { id: "hesperides", name: "Hesperides", description: "A golden tree rises and Dryads spring from it to defend the spot.", target: "ground", kind: "hesperides", radius: 6 },
+  { id: "implode", name: "Implode", description: "A huge vacuum crushes the target area, hardest at its centre.", target: "ground", kind: "implode", amount: 350, radius: 9 },
+  { id: "tartarian-gate", name: "Tartarian Gate", description: "A gate from Tartarus vomits myth units onto the battlefield.", target: "ground", kind: "tartarian", amount: 4, radius: 6 },
 ];
 
 const BY_ID = new Map(GOD_POWERS.map((power) => [power.id, power]));

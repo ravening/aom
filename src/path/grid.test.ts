@@ -28,6 +28,39 @@ describe("PathGrid", () => {
     expect(grid.isBlockedWorld(terrain.minX + 1, terrain.minZ + 1)).toBe(true);
   });
 
+  it("never leaves a walkable cell whose corners dip into the water", () => {
+    // Regression: cells were classified by centre height alone, so a free
+    // shoreline cell could have edges at water level — units marching along
+    // it stood with their feet in the wave zone, walking on water.
+    for (const shape of [
+      { kind: "island" } as const,
+      { kind: "river" } as const,
+      { kind: "archipelago" } as const,
+    ]) {
+      for (const seed of [7, 1234, 98765]) {
+        const terrain = generateTerrain(seed, { cells: 48, cellSize: 1.5, shape });
+        const grid = new PathGrid(terrain, []);
+        const row = terrain.cells + 1;
+        let walkable = 0;
+        for (let cz = 0; cz < grid.rows; cz++) {
+          for (let cx = 0; cx < grid.cols; cx++) {
+            if (grid.isBlockedCell(cx, cz)) continue;
+            walkable++;
+            const corner = cz * row + cx;
+            const lowest = Math.min(
+              terrain.heights[corner]!,
+              terrain.heights[corner + 1]!,
+              terrain.heights[corner + row]!,
+              terrain.heights[corner + row + 1]!,
+            );
+            expect(lowest).toBeGreaterThanOrEqual(terrain.waterLevel + 0.15);
+          }
+        }
+        expect(walkable).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("blocks the cells under props", () => {
     const props: Prop[] = [makeProp("rock", 0, 0, 1)];
     const grid = new PathGrid(flatTerrain(24, 2), props);

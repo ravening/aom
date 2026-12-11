@@ -8,10 +8,12 @@ import { cheatDef } from "../data/cheats";
 import { buildingDef, type BuildingDef } from "../data/buildings";
 import { culture } from "../data/cultures";
 import { godOfMythUnit, minorGod, minorGodChoices } from "../data/gods";
-import { godPower } from "../data/powers";
+import { allPowers, godPower } from "../data/powers";
 import { unitDef } from "../data/units";
 import { objectiveLines, remainingEnemies, scoreOf, VictoryTracker } from "../sim/victory";
 import { technologiesFor, technology } from "../data/technologies";
+import { relicDef } from "../data/relics";
+import { MARKET_RESOURCES, MARKET_TRADE_AMOUNT } from "../data/trade";
 import type { GameSetup } from "../data/setup";
 import type { EffectsView } from "../render/EffectsView";
 import { ComputerPlayer } from "../ai/ai";
@@ -26,7 +28,7 @@ import type { Minimap } from "../ui/minimap";
 import type { WorldView } from "../render/WorldView";
 import type { UnitsView } from "../render/UnitsView";
 import type { BuildingsView } from "../render/BuildingsView";
-import { AGES, AGE_COSTS, Building, Unit, World, type Stance } from "../sim/world";
+import { AGES, AGE_COSTS, Building, Unit, World, type FormationKind, type Stance } from "../sim/world";
 
 /** How often the frame-rate display is updated, in seconds. */
 const FRAME_RATE_REFRESH_SECONDS = 0.5;
@@ -64,6 +66,13 @@ export class Game implements InputHandlers {
   private nextUnderAttackAlert = 0;
   /** The god power waiting for a target click, or null. */
   powerTargeting: string | null = null;
+  /** How many god-power slots the top bar has: major god + three minor gods. */
+  static readonly POWER_SLOTS = 4;
+  /** Pandora's Box picker state: open, the powers on offer, the swap pick. */
+  private pandoraOpen = false;
+  private pandoraRoll: string[] = [];
+  private pandoraSwapFor: string | null = null;
+  private pausedBeforePandora = false;
   /** The computer opponents, one per computer player. */
   private ais: ComputerPlayer[] = [];
   private gameEnded = false;
@@ -86,7 +95,7 @@ export class Game implements InputHandlers {
   match: BuiltMatch | null = null;
   /** CHANNEL SURFING cheat: skip to the next campaign mission. */
   onChannelSurfing: (() => void) | null = null;
-  /** True in a campaign mission: the CHANNEL SURFING cheat works even with cheats off. */
+  /** True in a campaign mission (CHANNEL SURFING skips to the next mission). */
   campaignMode = false;
   /** Called when the match ends; return true to suppress the built-in end screen. */
   onGameEnd: ((won: boolean, message: string) => boolean) | null = null;
@@ -94,6 +103,10 @@ export class Game implements InputHandlers {
   readonly tickHooks: (() => void)[] = [];
   /** Hooks that run before each rules step (replays apply recorded actions here). */
   readonly preTickHooks: (() => void)[] = [];
+  /** Scenario-trigger dialogue, wired by main to the campaign dialogue box. */
+  onTriggerDialogue: ((speaker: string, text: string) => void) | null = null;
+  /** Scenario-trigger objective updates, wired by main to the objectives panel. */
+  onTriggerObjective: ((text: string) => void) | null = null;
   /** True while watching a replay: input handlers are disabled. */
   replayMode = false;
 
@@ -145,6 +158,8 @@ export class Game implements InputHandlers {
     this.hud.clearChat();
     this.hud.addChatMessage("Select a villager and build a Barracks to train soldiers.", "system");
     this.hud.addChatMessage("Select units, then right-click an enemy to attack it.", "system");
+    // The major god's power is ready from the first tick: show its button.
+    this.renderPowerBar();
   }
 
   stop(): void {
@@ -200,6 +215,9 @@ export class Game implements InputHandlers {
         this.hud.addChatMessage(`${power.name} is not available.`, "system");
         this.audio.playAck("error");
       }
+      // Re-render after the cast so a spent power greys out at once (the
+      // render above only cleared the targeting highlight).
+      this.renderPowerBar();
       return;
     }
     if (this.placement) {
@@ -274,6 +292,36 @@ export class Game implements InputHandlers {
       if (this.sim.buildOrder(units, ownFoundation) > 0) {
         this.unitsView.addMarker(ownFoundation.x, ownFoundation.z, this.timeSeconds);
         this.audio.playAck("move");
+        return;
+      }
+    }
+
+    // Right-clicking our own Temple sends villagers to worship there: Greek
+    // favour is earned by prayer, not by an idle temple trickle.
+    const temple =
+      hit.building && hit.building.owner === 0 && hit.building.complete && hit.building.def.id.endsWith("-temple")
+        ? hit.building
+        : null;
+    if (temple && this.sim.player(0).culture === "greek" && units.some((u) => u.def.role === "worker")) {
+      if (this.sim.worshipOrder(units, temple) > 0) {
+        this.unitsView.addMarker(temple.x, temple.z, this.timeSeconds);
+        this.audio.playAck("move");
+        this.refreshSelection();
+        return;
+      }
+    }
+
+    // Right-clicking a friendly Market sends caravans onto a trade route to it.
+    const marketTarget =
+      hit.building && hit.building.complete && this.sim.isMarket(hit.building) && hit.building.owner === 0
+        ? hit.building
+        : null;
+    const caravans = units.filter((u) => this.sim.isCaravan(u));
+    if (marketTarget && caravans.length > 0) {
+      if (this.sim.tradeOrder(caravans, marketTarget) > 0) {
+        this.unitsView.addMarker(marketTarget.x, marketTarget.z, this.timeSeconds);
+        this.audio.playAck("move");
+        this.refreshSelection();
         return;
       }
     }
@@ -366,10 +414,15 @@ export class Game implements InputHandlers {
     }
     if (!hit.ground) return;
     const { x, z } = hit.ground;
+    // A group holding one formation keeps its shape on the march.
+    const commonFormation =
+      units.length > 0 && units.every((u) => u.formation === units[0]!.formation)
+        ? (units[0]!.formation ?? undefined)
+        : undefined;
     // Ctrl + right click sends them there with their weapons out: they fight
     // whatever they meet on the way and then carry on to the spot.
     if (hit.forceAttackMove && units.some((u) => u.def.attack)) {
-      if (this.sim.attackMoveOrder(units, x, z) > 0) {
+      if (this.sim.attackMoveOrder(units, x, z, commonFormation) > 0) {
         this.unitsView.addMarker(x, z, this.timeSeconds, "#ff9a5c");
         this.hud.addChatMessage("Attack-move: they will fight anything they meet on the way.", "system");
         this.audio.playAck("move");
@@ -377,7 +430,7 @@ export class Game implements InputHandlers {
       }
     }
     // Otherwise: walk or sail there.
-    if (this.sim.moveOrder(units, x, z) > 0) {
+    if (this.sim.moveOrder(units, x, z, commonFormation) > 0) {
       this.unitsView.addMarker(x, z, this.timeSeconds);
       this.audio.playAck("move");
     }
@@ -522,11 +575,8 @@ export class Game implements InputHandlers {
     this.sim.actionLog?.push({ tick: this.sim.currentTick, op: "chat", args: [text] });
     const def = cheatDef(text);
     if (!def) return; // an ordinary chat message
-    const campaignOnly = this.campaignMode && def.code === "CHANNEL SURFING";
-    if (!this.sim.player(0).cheatsAllowed && !campaignOnly) {
-      this.hud.addChatMessage("Cheat codes are off for this game. Turn them on in the pause menu.", "system");
-      return;
-    }
+    // Cheat codes are always enabled — in skirmish and mid-campaign alike.
+    this.sim.player(0).cheatsAllowed = true;
     if (def.since > CURRENT_MILESTONE) {
       this.hud.addChatMessage(`"${def.code}" is not part of this build yet.`, "system");
       return;
@@ -561,12 +611,13 @@ export class Game implements InputHandlers {
       return;
     }
     const player = this.sim.player(0);
-    if (!player.canAfford(def.cost)) {
+    const cost = this.sim.buildingCostFor(def.id, 0);
+    if (!player.canAfford(cost)) {
       this.hud.addChatMessage(`Not enough resources for a ${def.name}.`, "system");
       this.audio.playAck("error");
       return;
     }
-    player.spend(def.cost);
+    player.spend(cost);
     const building = this.sim.placeBuilding(def.id, 0, ground.x, ground.z);
     const workers = this.selectedUnits().filter((u) => u.def.role === "worker" && u.alive);
     if (workers.length > 0) this.sim.buildOrder(workers, building);
@@ -660,26 +711,33 @@ export class Game implements InputHandlers {
         }
         break;
       }
-      case "DIVINE INTERVENTION":
-        this.sim.player(0).usedPowers.length = 0;
-        this.renderPowerBar();
-        break;
-      case "PANDORAS BOX": {
+      case "DIVINE INTERVENTION": {
         const player = this.sim.player(0);
-        const pool = ["bolt", "lightning-storm", "restoration", "ceasefire", "earthquake", "plenty", "curse", "bronze"];
-        for (let i = 0; i < 4; i++) {
-          const id = pool[Math.floor(Math.random() * pool.length)]!;
-          if (!player.powers.includes(id)) player.powers.push(id);
-        }
+        const restored = player.powers.filter((id) => player.usedPowers.includes(id));
+        player.usedPowers.length = 0;
+        this.powerTargeting = null;
         this.renderPowerBar();
+        this.hud.addChatMessage(
+          restored.length > 0
+            ? `The gods relent: ${restored.map((id) => godPower(id).name).join(", ")} ${restored.length === 1 ? "is" : "are"} ready again.`
+            : "All your god powers are already ready.",
+          "system",
+        );
         break;
       }
+      case "PANDORAS BOX":
+        // Four random powers (any god, any age) to equip into the four
+        // god-power slots — chosen by the player in the picker.
+        this.openPandoraBox();
+        break;
       case "WRATH OF THE GODS": {
-        const player = this.sim.player(0);
+        const names: string[] = [];
         for (const id of ["lightning-storm", "earthquake", "meteor", "tornado"]) {
-          if (!player.powers.includes(id)) player.powers.push(id);
+          this.grantPowerReady(id);
+          names.push(godPower(id).name);
         }
         this.renderPowerBar();
+        this.hud.addChatMessage(`The wrath of the gods: ${names.join(", ")} are ready.`, "system");
         break;
       }
       case "THRILL OF VICTORY":
@@ -803,6 +861,10 @@ export class Game implements InputHandlers {
         lines.push(`Attack ${a.damage} ${a.type}, range ${a.range}`);
       }
       if (s.def.armor) lines.push(`Armour ${s.def.armor.hack}/${s.def.armor.pierce}/${s.def.armor.crush}`);
+      if (s.relicId) {
+        const relic = relicDef(s.relicId);
+        if (relic) lines.push(`Relic: ${relic.name} — ${relic.description}`);
+      }
       // A monster's trick is worth knowing about before the fight, not after.
       if (s.def.ability) {
         const ready = s.abilityCooldown <= 0 ? "ready" : `${Math.ceil(s.abilityCooldown)}s`;
@@ -813,7 +875,11 @@ export class Game implements InputHandlers {
       lines.push(s.state === "gather" ? `Gathering ${s.gatherResource} (${s.carry} carried)` : s.state === "build" ? "Building" : s.state);
       return lines;
     }
-    return [s.def.name, `${Math.ceil(s.hp)}/${s.def.hitPoints} hp`, s.complete ? "Ready" : `Under construction: ${Math.round(s.progress * 100)}%`];
+    const lines = [s.def.name, `${Math.ceil(s.hp)}/${s.def.hitPoints} hp`, s.complete ? "Ready" : `Under construction: ${Math.round(s.progress * 100)}%`];
+    if (s.ritualCharging) {
+      lines.push(`Titan ritual: ${Math.round(s.ritualProgress * 100)}% — ${Math.ceil(s.ritualRemaining)}s left`);
+    }
+    return lines;
   }
 
   /**
@@ -843,7 +909,7 @@ export class Game implements InputHandlers {
     const units = this.selectedUnits();
     const buildings = this.selectedBuildings();
     const player = this.sim.player(0);
-    const workers = units.filter((u) => u.def.role === "worker" && u.alive);
+    const workers = units.filter((u) => u.def.role === "worker" && !this.sim.isCaravan(u) && u.alive);
 
     if (workers.length > 0) {
       // Quick gather: send the workers to the nearest source of each resource.
@@ -874,16 +940,38 @@ export class Game implements InputHandlers {
     // selected too, its train buttons matter more than a wall of houses.
     if (workers.length > 0 && buildings.length === 0) {
       for (const item of this.buildMenu()) {
-        const def = buildingDef(item.defId);
-        const cost = formatCost(def.cost);
+        const discounted = this.sim.buildingCostFor(item.defId, 0);
+        const cost = formatCost(discounted);
         buttons.push({
           id: item.defId,
           label: item.label,
           sub: cost,
-          enabled: player.canAfford(def.cost),
+          enabled: player.canAfford(discounted),
           onClick: () => this.startPlacement(item.defId),
         });
       }
+    }
+    // Caravans earn their keep shuttling between markets.
+    const caravans = units.filter((u) => this.sim.isCaravan(u));
+    if (caravans.length > 0 && buildings.length === 0) {
+      const markets = this.sim.buildings.filter(
+        (b) => b.alive && b.complete && this.sim.isMarket(b) && this.sim.alliedOwners(0, b.owner),
+      ).length;
+      buttons.push({
+        id: "trade-route",
+        label: "Trade route",
+        sub: markets >= 2 ? "between markets" : "needs 2 markets",
+        enabled: markets >= 2,
+        onClick: () => {
+          if (this.sim.tradeOrder(caravans) > 0) {
+            this.audio.playAck("move");
+            this.hud.addChatMessage("Caravan on its route: gold for every completed trip.", "system");
+          } else {
+            this.audio.playAck("error");
+          }
+          this.refreshSelection();
+        },
+      });
     }
     // Stance buttons for military units.
     const military = units.filter((u) => u.def.attack && u.alive);
@@ -897,6 +985,35 @@ export class Game implements InputHandlers {
           onClick: () => {
             for (const u of military) u.stance = stance.id;
             this.audio.playAck("select");
+          },
+        });
+      }
+    }
+    // Formation buttons for a proper group: hold a shape while moving and fighting.
+    if (military.length >= 2 && buildings.length === 0) {
+      const centroid = {
+        x: military.reduce((sum, u) => sum + u.x, 0) / military.length,
+        z: military.reduce((sum, u) => sum + u.z, 0) / military.length,
+      };
+      const formationButtons: { id: FormationKind | "none"; label: string; sub: string }[] = [
+        { id: "box", label: "Box", sub: "formation" },
+        { id: "line", label: "Line", sub: "formation" },
+        { id: "wedge", label: "Wedge", sub: "formation" },
+        { id: "turtle", label: "Turtle", sub: "shielded" },
+        { id: "none", label: "No formation", sub: "loose" },
+      ];
+      for (const formation of formationButtons) {
+        const active = formation.id === "none" ? !military.some((u) => u.formation) : military.some((u) => u.formation === formation.id);
+        buttons.push({
+          id: `formation-${formation.id}`,
+          label: active ? `${formation.label} ✓` : formation.label,
+          sub: formation.sub,
+          enabled: true,
+          onClick: () => {
+            if (formation.id === "none") this.sim.moveOrder(military, centroid.x, centroid.z);
+            else this.sim.moveOrder(military, centroid.x, centroid.z, formation.id);
+            this.audio.playAck("select");
+            this.refreshSelection();
           },
         });
       }
@@ -935,15 +1052,18 @@ export class Game implements InputHandlers {
           const ageLocked = def.minAge !== undefined && AGES.indexOf(player.age) < AGES.indexOf(def.minAge);
           // A myth unit belongs to a minor god; it is listed, but locked, until
           // that god has been chosen.
-          const god = godOfMythUnit(unitId);
+          const god = unitId === "titan" ? null : godOfMythUnit(unitId);
           const godLocked = god !== null && !player.minorGods.includes(god.id);
+          const ritualCharging = unitId === "titan" && building.ritualCharging;
           // Queued units already have population promised to them, so the room
           // left for another one has to leave those out.
           const roomForAnother = this.sim.popUsed(0) + this.sim.queuedPop(0) < this.sim.popCap(0);
           const missing = missingResources(player.resources, cost);
           // Greyed buttons say what is missing instead of just going dark,
           // which is what made "train another one" look broken.
-          const sub = ageLocked
+          const sub = ritualCharging
+            ? `Ritual: ${Math.ceil(building.ritualRemaining)}s`
+            : ageLocked
             ? `Needs the ${def.minAge} age`
             : godLocked
               ? `Needs ${god!.name}`
@@ -955,9 +1075,9 @@ export class Game implements InputHandlers {
           const count = queued[unitId] ?? 0;
           buttons.push({
             id: `train-${unitId}`,
-            label: count > 0 ? `${def.name} ×${count}` : def.name,
+            label: ritualCharging ? `Titan ritual ${Math.round(building.ritualProgress * 100)}%` : count > 0 ? `${def.name} ×${count}` : def.name,
             sub,
-            enabled: !ageLocked && !godLocked && roomForAnother && missing === "",
+            enabled: !ritualCharging && !ageLocked && !godLocked && roomForAnother && missing === "",
             onClick: (shift) => {
               // Shift-click queues five, the way the original game does.
               const wanted = shift ? 5 : 1;
@@ -968,7 +1088,8 @@ export class Game implements InputHandlers {
               }
               if (trained > 0) {
                 this.audio.playAck("select");
-                if (trained > 1) this.hud.addChatMessage(`Queued ${trained} × ${def.name}.`, "system");
+                if (unitId === "titan") this.hud.addChatMessage("The Titan Gate begins to charge. A Titan will walk out when it is full.", "system");
+                else if (trained > 1) this.hud.addChatMessage(`Queued ${trained} × ${def.name}.`, "system");
               } else if (ageLocked) {
                 this.hud.addChatMessage(`A ${def.name} needs the ${def.minAge} age.`, "system");
                 this.audio.playAck("error");
@@ -1011,6 +1132,8 @@ export class Game implements InputHandlers {
         const known = this.sim.hasTechnology(0, tech.id);
         const researching = building.researchQueue.some((item) => item.techId === tech.id);
         const ageLocked = AGES.indexOf(player.age) < AGES.indexOf(tech.age);
+        const godLockedTech = tech.minorGod !== undefined && !player.minorGods.includes(tech.minorGod);
+        const cultureLocked = tech.culture !== undefined && player.culture !== tech.culture;
         // The armory and economy lines run in order, so a button whose turn has
         // not come says which technology it is waiting for.
         const missingFirst = (tech.requires ?? []).find((id) => !this.sim.hasTechnology(0, id));
@@ -1021,7 +1144,11 @@ export class Game implements InputHandlers {
             ? "Researching…"
             : ageLocked
               ? `Needs the ${tech.age} age`
-              : missingFirst !== undefined
+              : cultureLocked
+                ? `${tech.culture} only`
+                : godLockedTech
+                  ? `Needs ${minorGod(tech.minorGod!).name}`
+                  : missingFirst !== undefined
                 ? `Needs ${technology(missingFirst).name}`
                 : missing !== ""
                   ? `Need ${missing}`
@@ -1030,7 +1157,7 @@ export class Game implements InputHandlers {
           id: `tech-${tech.id}`,
           label: tech.name,
           sub,
-          enabled: !known && !researching && !ageLocked && missingFirst === undefined && missing === "",
+          enabled: !known && !researching && !ageLocked && !godLockedTech && !cultureLocked && missingFirst === undefined && missing === "",
           onClick: () => {
             if (this.sim.research(building, tech.id)) {
               this.audio.playAck("select");
@@ -1041,6 +1168,50 @@ export class Game implements InputHandlers {
             this.refreshSelection();
           },
         });
+      }
+      // Market exchange: sell a resource for gold, buy one back, or swap two.
+      if (this.sim.isMarket(building)) {
+        for (const from of MARKET_RESOURCES) {
+          for (const to of MARKET_RESOURCES) {
+            if (from === to) continue;
+            const quote = this.sim.marketQuote(from, to, MARKET_TRADE_AMOUNT);
+            const affordable = quote !== null && player.resources[from] >= quote.cost;
+            const action = to === "gold" ? "Sell" : from === "gold" ? "Buy" : "Trade";
+            const sub = !quote
+              ? "No trade"
+              : !affordable
+                ? `Need ${quote.cost} ${from}`
+                : to === "gold"
+                  ? `+${quote.received} gold`
+                  : from === "gold"
+                    ? `-${quote.cost} gold`
+                    : `+${quote.received} ${to}`;
+            buttons.push({
+              id: `market-${from}-${to}`,
+              label: `${action} ${MARKET_TRADE_AMOUNT} ${from}`,
+              sub,
+              enabled: affordable,
+              onClick: (shift) => {
+                const wanted = shift ? 5 : 1;
+                let traded = 0;
+                let received = 0;
+                for (let i = 0; i < wanted; i++) {
+                  const got = this.sim.exchangeAtMarket(building, from, to, MARKET_TRADE_AMOUNT);
+                  if (got <= 0) break;
+                  traded++;
+                  received += got;
+                }
+                if (traded > 0) {
+                  this.audio.playAck("select");
+                  this.hud.addChatMessage(`${action === "Sell" ? "Sold" : action === "Buy" ? "Bought" : "Traded"}: −${traded * MARKET_TRADE_AMOUNT} ${from}, +${received} ${to}.`, "system");
+                } else {
+                  this.audio.playAck("error");
+                }
+                this.refreshSelection();
+              },
+            });
+          }
+        }
       }
       // Unload button for containers holding units.
       if (building.garrisoned.length > 0) {
@@ -1114,6 +1285,16 @@ export class Game implements InputHandlers {
 
   /** Shows the selected building's production queue and its live progress. */
   private updateQueueInfo(): void {
+    const ritual = this.selectedBuildings().find((b) => b.ritualCharging);
+    if (ritual) {
+      const seconds = Math.ceil(ritual.ritualRemaining);
+      const key = `ritual:${seconds}`;
+      if (key !== this.lastQueueInfo) {
+        this.lastQueueInfo = key;
+        this.hud.setQueueInfo(`Titan ritual charging: ${seconds}s`, ritual.ritualProgress);
+      }
+      return;
+    }
     const training = this.selectedBuildings().find((b) => b.def.trains && b.trainQueue.length > 0);
     if (!training) {
       if (this.lastQueueInfo !== "") {
@@ -1170,17 +1351,23 @@ export class Game implements InputHandlers {
   private godChoiceOpen = false;
   private pausedBeforeGodChoice = false;
 
-  /** Rebuilds the god-power buttons in the top bar. */
+  /** Rebuilds the god-power buttons in the top bar (first four powers fill the slots). */
   private renderPowerBar(): void {
     const player = this.sim.player(0);
     this.hud.renderPowerBar(
-      player.powers.map((id) => ({
+      player.powers.slice(0, Game.POWER_SLOTS).map((id) => ({
         id,
         name: godPower(id).name,
         available: !player.usedPowers.includes(id),
         targeting: this.powerTargeting === id,
+        instant: godPower(id).target === "none",
       })),
       (powerId) => {
+        // While Pandora's Box is choosing a swap, a slot click replaces it.
+        if (this.pandoraOpen && this.pandoraSwapFor) {
+          this.swapPandoraSlot(powerId);
+          return;
+        }
         const power = godPower(powerId);
         if (power.target === "none") {
           this.sim.castPower(0, powerId);
@@ -1193,6 +1380,127 @@ export class Game implements InputHandlers {
         this.audio.playClick();
       },
     );
+  }
+
+  /** Grants a power ready to cast, evicting the last slot when the four are full. */
+  private grantPowerReady(powerId: string): void {
+    const player = this.sim.player(0);
+    const usedAt = player.usedPowers.indexOf(powerId);
+    if (usedAt >= 0) player.usedPowers.splice(usedAt, 1);
+    if (player.powers.includes(powerId)) return;
+    if (player.powers.length < Game.POWER_SLOTS) {
+      player.powers.push(powerId);
+      return;
+    }
+    const evicted = player.powers[Game.POWER_SLOTS - 1]!;
+    player.powers[Game.POWER_SLOTS - 1] = powerId;
+    const evictedUsedAt = player.usedPowers.indexOf(evicted);
+    if (evictedUsedAt >= 0) player.usedPowers.splice(evictedUsedAt, 1);
+  }
+
+  /**
+   * Opens Pandora's Box: four random distinct powers (any god, any age) to
+   * equip into the empty god-power slots — or swap into a full bar. In a
+   * replay there is no one to choose, so the grants land directly instead.
+   */
+  private openPandoraBox(): void {
+    if (this.replayMode) {
+      const granted = this.rollPandoraPowers();
+      for (const id of granted) this.grantPowerReady(id);
+      this.renderPowerBar();
+      this.hud.addChatMessage(`Pandora's box vents its gifts: ${granted.map((id) => godPower(id).name).join(", ")}.`, "system");
+      return;
+    }
+    if (this.pandoraOpen) return;
+    this.pandoraRoll = this.rollPandoraPowers();
+    if (this.pandoraRoll.length === 0) {
+      this.hud.addChatMessage("Pandora's box is empty: you already hold every power.", "system");
+      return;
+    }
+    this.pandoraOpen = true;
+    this.pandoraSwapFor = null;
+    this.pausedBeforePandora = this.paused;
+    this.paused = true;
+    this.renderPandoraBox();
+  }
+
+  /** Four distinct random powers the player does not currently hold. */
+  private rollPandoraPowers(): string[] {
+    const held = new Set(this.sim.player(0).powers);
+    const pool = allPowers().map((p) => p.id).filter((id) => !held.has(id));
+    const roll: string[] = [];
+    while (roll.length < 4 && pool.length > 0) {
+      roll.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]!);
+    }
+    return roll;
+  }
+
+  private renderPandoraBox(): void {
+    const player = this.sim.player(0);
+    const freeSlots = Math.max(0, Game.POWER_SLOTS - player.powers.length);
+    const hint = this.pandoraSwapFor
+      ? `Click a power in the top bar to replace it with ${godPower(this.pandoraSwapFor).name}.`
+      : freeSlots > 0
+        ? `${freeSlots} of your 4 god-power slots are free — click a power to equip it.`
+        : "Your 4 slots are full — click a power, then click a slotted power to swap it out.";
+    this.hud.showPandoraBox(
+      this.pandoraRoll.map((id) => ({
+        id,
+        name: godPower(id).name,
+        description: godPower(id).description,
+        targeting: godPower(id).target !== "none",
+      })),
+      hint,
+      (powerId) => this.pickPandoraPower(powerId),
+      () => this.closePandoraBox(),
+    );
+  }
+
+  private pickPandoraPower(powerId: string): void {
+    const player = this.sim.player(0);
+    if (player.powers.length < Game.POWER_SLOTS) {
+      player.powers.push(powerId);
+      this.pandoraRoll = this.pandoraRoll.filter((id) => id !== powerId);
+      this.renderPowerBar();
+      this.audio.playPower("age-up");
+      if (this.pandoraRoll.length === 0) this.closePandoraBox();
+      else this.renderPandoraBox();
+      return;
+    }
+    // No free slot: this power waits while the player picks a slot to swap.
+    this.pandoraSwapFor = powerId;
+    this.renderPandoraBox();
+  }
+
+  /** Replaces the slotted power with the one chosen from Pandora's Box. */
+  private swapPandoraSlot(powerId: string): void {
+    const incoming = this.pandoraSwapFor;
+    if (!incoming) return;
+    const player = this.sim.player(0);
+    const slot = player.powers.indexOf(powerId);
+    if (slot < 0 || slot >= Game.POWER_SLOTS) return;
+    const evicted = player.powers[slot]!;
+    player.powers[slot] = incoming;
+    for (const id of [evicted, incoming]) {
+      const usedAt = player.usedPowers.indexOf(id);
+      if (usedAt >= 0) player.usedPowers.splice(usedAt, 1);
+    }
+    this.pandoraRoll = this.pandoraRoll.filter((id) => id !== incoming);
+    this.pandoraRoll.push(evicted);
+    this.pandoraSwapFor = null;
+    this.audio.playPower("age-up");
+    this.renderPowerBar();
+    this.renderPandoraBox();
+  }
+
+  private closePandoraBox(): void {
+    if (!this.pandoraOpen) return;
+    this.pandoraOpen = false;
+    this.pandoraSwapFor = null;
+    this.pandoraRoll = [];
+    this.hud.hidePandoraBox();
+    this.paused = this.pausedBeforePandora;
+    this.renderPowerBar();
   }
 
   /** Victory events from the tracker become the end screen. */
@@ -1241,10 +1549,19 @@ export class Game implements InputHandlers {
 
   private endGame(win: boolean, message: string): void {
     this.gameEnded = true;
-    // A god-choice overlay left open would sit over the end screen and eat
-    // its clicks (this blocked the campaign's "Next mission" button).
+    // Any overlay left open would stack with the end screen and eat its
+    // clicks: the god-choice card used to block the campaign's "Next
+    // mission" button, and a pause menu opened at the wrong moment is
+    // drawn under the end card with its buttons unreachable.
     this.godChoiceOpen = false;
+    this.closePandoraBox();
+    this.paused = false;
     this.hud.hideGodChoice();
+    this.hud.hidePause();
+    this.hud.hideScore();
+    this.hud.hideHelp();
+    this.hud.hideHotkeys();
+    this.hud.hideSaveLoad();
     if (this.onGameEnd?.(win, message)) return; // a campaign mission handles its own end screen
     this.hud.showEnd(win, message, () => {
       this.hud.hideEnd();
@@ -1331,6 +1648,7 @@ export class Game implements InputHandlers {
       this.hud.hideScore();
       return;
     }
+    if (this.gameEnded) return;
     const rows: (string | number)[][] = [];
     for (const player of this.sim.players) {
       const units = this.sim.units.filter((u) => u.owner === player.id && u.alive && u.def.role !== "animal").length;
@@ -1363,11 +1681,18 @@ export class Game implements InputHandlers {
 
   /** Esc: pause menu (input.ts decides when to call this). */
   togglePause(): void {
+    // Pandora's Box is modal: Escape closes it instead of opening pause.
+    if (this.pandoraOpen) {
+      this.closePandoraBox();
+      return;
+    }
     if (this.hud.isPauseOpen) {
       this.paused = false;
       this.hud.hidePause();
       return;
     }
+    // No pause menu over the end screen; "Keep watching" clears gameEnded.
+    if (this.gameEnded) return;
     if (this.hud.isScoreOpen || this.hud.isHelpOpen || this.hud.isHotkeysOpen || this.hud.isSaveLoadOpen) return;
     this.paused = true;
     const player = this.sim.player(0);
@@ -1422,6 +1747,30 @@ export class Game implements InputHandlers {
       } else {
         this.effectsView.spawn(event, this.timeSeconds);
         this.audio.playPower(event.kind);
+      }
+    }
+    // Scenario-trigger events become dialogue, objectives, camera moves
+    // and endings.
+    for (const event of this.sim.triggerEvents.splice(0)) {
+      switch (event.kind) {
+        case "dialogue":
+          this.onTriggerDialogue?.(event.speaker, event.text);
+          break;
+        case "chat":
+          this.hud.addChatMessage(event.text, "system");
+          break;
+        case "setObjective":
+          this.onTriggerObjective?.(event.text);
+          break;
+        case "moveCamera":
+          this.view.cameraRig.focusOn(event.x, event.z);
+          break;
+        case "win":
+          this.endGame(event.owner === 0, event.owner === 0 ? "The scenario is won." : "The scenario is lost.");
+          break;
+        case "lose":
+          this.endGame(event.owner !== 0, event.owner === 0 ? "The scenario is lost." : "The scenario is won.");
+          break;
       }
     }
     // An age whose god was never chosen is offered again, so the new age is
@@ -1488,7 +1837,7 @@ export class Game implements InputHandlers {
     for (const hook of this.tickHooks) hook();
     // Hide props whose resources ran out (chopped trees, mined-out mines, caught fish).
     for (const prop of this.sim.props) {
-      if (prop.resource !== null && prop.amount <= 0 && !hiddenProps.has(prop)) {
+      if ((prop.resource !== null || prop.kind === "relic") && prop.amount <= 0 && !hiddenProps.has(prop)) {
         hiddenProps.add(prop);
         this.view.props.setPropHidden(prop);
       }

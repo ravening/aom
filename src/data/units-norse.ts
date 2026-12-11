@@ -4,6 +4,14 @@
 import type { UnitDef } from "./units";
 
 export const NORSE_UNITS: readonly UnitDef[] = [
+  // Odin's ravens: free flying scouts, granted with the first Temple.
+  {
+    id: "raven", name: "Raven", role: "scout", unitClass: "scout",
+    speed: 9, radius: 0.4, hitPoints: 25, sight: 14,
+    flying: true,
+    armor: { hack: 0, pierce: 0, crush: 0 },
+    model: "raven",
+  },
   // Economy
   {
     id: "norse-gatherer", name: "Gatherer", role: "worker", unitClass: "worker",
@@ -74,6 +82,35 @@ export const NORSE_UNITS: readonly UnitDef[] = [
     armor: { hack: 0, pierce: 5, crush: 0 },
     counters: { myth: 2, worker: 1.5 },
     cost: { food: 80, gold: 60, favor: 10 }, trainTime: 20, trainsAt: "norse-temple", minAge: "classical", model: "godi",
+  },
+  // Fall of the Trident cast in the North, and the Golden Gift smiths.
+  {
+    id: "norse-reginleif", name: "Reginleif", role: "hero", unitClass: "hero",
+    speed: 4.8, radius: 0.6, hitPoints: 460, sight: 9,
+    attack: { damage: 24, type: "pierce", range: 1.4, rate: 1.3 },
+    armor: { hack: 6, pierce: 10, crush: 4 }, counters: { myth: 2.5, worker: 1.5 },
+    cost: { food: 220, gold: 110, favor: 10 }, trainTime: 32, trainsAt: "norse-temple", minAge: "heroic", model: "valkyrie",
+  },
+  {
+    id: "norse-brokk", name: "Brokk", role: "hero", unitClass: "hero",
+    speed: 4.2, radius: 0.55, hitPoints: 340, sight: 8,
+    attack: { damage: 16, type: "hack", range: 1.3, rate: 1.4 },
+    armor: { hack: 5, pierce: 8, crush: 5 }, counters: { myth: 2, building: 1.5 },
+    cost: { gold: 80 }, trainTime: 24, trainsAt: "norse-town-center", minAge: "classical", model: "dwarf",
+  },
+  {
+    id: "norse-eitri", name: "Eitri", role: "hero", unitClass: "hero",
+    speed: 4.0, radius: 0.55, hitPoints: 320, sight: 8,
+    attack: { damage: 14, type: "crush", range: 1.3, rate: 1.5 },
+    armor: { hack: 5, pierce: 8, crush: 6 }, counters: { myth: 2, building: 1.5 },
+    cost: { gold: 80 }, trainTime: 24, trainsAt: "norse-town-center", minAge: "classical", model: "dwarf",
+  },
+  {
+    id: "folstag", name: "Folstag", role: "myth", unitClass: "myth",
+    speed: 3.4, radius: 1.15, hitPoints: 1450, sight: 8,
+    attack: { damage: 52, type: "crush", range: 2.1, rate: 2.2 },
+    armor: { hack: 8, pierce: 11, crush: 9 }, counters: { infantry: 2, building: 3, hero: 1.5 },
+    model: "mountainGiant",
   },
   {
     id: "berserk-hero", name: "Hero Berserk", role: "hero", unitClass: "hero",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { technologiesFor, technology } from "../data/technologies";
-import { minorGod } from "../data/gods";
+import { TECHNOLOGIES, technologiesFor, technology } from "../data/technologies";
+import { MINOR_GODS, minorGod } from "../data/gods";
 import { flatTerrain } from "./testing";
 import { World } from "./world";
 
@@ -80,6 +80,63 @@ describe("technologies", () => {
     world.player(0).technologies.push("levy-training");
     const unit = world.spawn("greek-hoplite", 0, -6, -6);
     expect(unit.hp).toBeGreaterThan(unit.def.hitPoints);
+  });
+});
+
+describe("technology breadth", () => {
+  it("reaches Age of Mythology scale with unique ids and sound prerequisites", () => {
+    expect(TECHNOLOGIES.length).toBeGreaterThanOrEqual(180);
+    const ids = new Set(TECHNOLOGIES.map((t) => t.id));
+    expect(ids.size).toBe(TECHNOLOGIES.length);
+    for (const tech of TECHNOLOGIES) {
+      for (const required of tech.requires ?? []) expect(ids.has(required), `${tech.id} requires ${required}`).toBe(true);
+    }
+  });
+
+  it("every minor god has two gated technologies in their own culture", () => {
+    for (const god of MINOR_GODS) {
+      const techs = TECHNOLOGIES.filter((t) => t.minorGod === god.id);
+      expect(techs.map((t) => t.id).sort(), god.id).toEqual([`${god.id}-rites`, `${god.id}-wrath`].sort());
+      expect(techs.every((t) => t.culture === god.culture), god.id).toBe(true);
+    }
+    // A Greek temple lists Greek god blessings, not the Norse ones.
+    const greekTemple = technologiesFor("greek-temple").map((t) => t.id);
+    expect(greekTemple).toContain("athena-rites");
+    expect(greekTemple).not.toContain("freyja-rites");
+  });
+
+  it("minor-god technologies refuse research until the god is chosen", () => {
+    const world = worldWithTown();
+    const player = world.player(0);
+    player.age = "classical";
+    const temple = world.placeBuilding("greek-temple", 0, -4, -4);
+    temple.state = "complete";
+    player.resources.favor = 200;
+    expect(world.research(temple, "athena-rites")).toBe(false);
+    world.chooseMinorGod(0, "athena");
+    expect(world.research(temple, "athena-rites")).toBe(true);
+  });
+
+  it("class lines apply to their own arm only", () => {
+    const world = worldWithTown();
+    world.player(0).technologies.push("infantry-copper-weapons", "archer-copper-armor");
+    const effect = world.technologyEffect(0);
+    expect(effect.infantryAttack).toBeCloseTo(1.1);
+    expect(effect.archerAttack).toBe(1);
+    expect(effect.archerArmor).toBe(1);
+    expect(effect.infantryArmor).toBe(0);
+    // A hardened infantry spawn arrives tougher; an archer does not.
+    world.player(0).technologies.push("infantry-hardening");
+    const hoplite = world.spawn("greek-hoplite", 0, -6, -6);
+    expect(hoplite.hp).toBeGreaterThan(hoplite.def.hitPoints);
+    const archer = world.spawn("greek-toxotes", 0, -6, -3);
+    expect(archer.hp).toBe(archer.def.hitPoints);
+  });
+
+  it("the dock offers the warship lines", () => {
+    const dockTechs = technologiesFor("greek-dock").map((t) => t.id);
+    expect(dockTechs).toContain("ship-copper-weapons");
+    expect(dockTechs).toContain("fire-ship-tactics");
   });
 });
 

@@ -36,6 +36,28 @@ export const EGYPTIAN_UNITS: readonly UnitDef[] = [
     armor: { hack: 0, pierce: 4, crush: 0 },
     cost: { food: 50, gold: 50 }, trainTime: 16, trainsAt: "egyptian-temple", minAge: "classical", model: "priest",
   },
+  // Fall of the Trident cast in Egypt.
+  {
+    id: "egyptian-amanra", name: "Amanra", role: "hero", unitClass: "hero",
+    speed: 4.3, radius: 0.6, hitPoints: 540, sight: 9,
+    attack: { damage: 27, type: "hack", range: 1.4, rate: 1.4 },
+    armor: { hack: 7, pierce: 11, crush: 5 }, counters: { myth: 2.5, worker: 1.5 },
+    cost: { food: 250, gold: 120 }, trainTime: 34, trainsAt: "egyptian-temple", minAge: "classical", model: "pharaoh",
+  },
+  {
+    id: "egyptian-setna", name: "Setna", role: "hero", unitClass: "hero",
+    speed: 4.2, radius: 0.55, hitPoints: 430, sight: 10,
+    attack: { damage: 18, type: "pierce", range: 7, rate: 1.5, ranged: true },
+    armor: { hack: 5, pierce: 10, crush: 3 }, counters: { myth: 2.5, worker: 1.5 },
+    cost: { food: 200, gold: 120 }, trainTime: 32, trainsAt: "egyptian-temple", minAge: "heroic", model: "priest",
+  },
+  {
+    id: "kemsyt", name: "Kemsyt", role: "hero", unitClass: "hero",
+    speed: 4.4, radius: 0.75, hitPoints: 980, sight: 9,
+    attack: { damage: 38, type: "hack", range: 1.6, rate: 1.6 },
+    armor: { hack: 8, pierce: 12, crush: 7 }, counters: { infantry: 1.5, hero: 1.5, myth: 2 },
+    model: "pharaohAscended",
+  },
   {
     id: "egyptian-caravan", name: "Caravan", role: "worker", unitClass: "worker",
     speed: 4.6, radius: 0.6, hitPoints: 120, sight: 8,

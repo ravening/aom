@@ -77,12 +77,10 @@ const afterChoice = await page.evaluate(() => {
   return { minorGods: p.minorGods, powers: p.powers, powerButtons: Array.from(document.querySelectorAll("#power-bar .power-button")).map((b) => b.textContent) };
 });
 
-// Cast the god power: click the power button, then click the ground near the TC.
-await page.evaluate(() => {
-  const buttons = Array.from(document.querySelectorAll("#power-bar .power-button"));
-  const b = buttons.find((el) => !el.disabled);
-  if (b) b.click();
-});
+// Cast the god power: click the power button with the real mouse (a JS
+// .click() would bypass hit-testing and miss dead-button bugs), then click
+// the ground near the TC.
+await page.click("#power-bar .power-button:not([disabled])");
 await page.waitForTimeout(300);
 const tcScreen = await page.evaluate(() => {
   const dbg = window.__pantheonClash;
@@ -100,7 +98,27 @@ const afterCast = await page.evaluate(() => {
 });
 await page.screenshot({ path: join(outputFolder, "3-power-cast.png") });
 
-const result = { advanceClicked, ageNow, godPicked, afterChoice, afterCast, problems };
+// The god-power bar always shows exactly four slots (major + three minor).
+const slotCount = await page.evaluate(() => document.querySelectorAll("#power-bar .power-slot").length);
+
+// Pandora's Box (canonical AoM spelling, apostrophe and all) opens the
+// picker: four random powers to equip into the free slots. At this point
+// Bolt is used and Restoration held, so two slots are free to fill.
+await chat("PANDORA'S BOX");
+await page.waitForSelector("#pandora-box:not(.hidden)", { timeout: 5000 });
+const pandoraCards = await page.evaluate(() => document.querySelectorAll(".pandora-card").length);
+await page.click(".pandora-card");
+await page.waitForTimeout(400);
+const pandoraAfter = await page.evaluate(() => ({
+  powers: window.__pantheonClash.sim.player(0).powers,
+  slots: document.querySelectorAll("#power-bar .power-slot").length,
+}));
+await page.screenshot({ path: join(outputFolder, "4-pandora-box.png") });
+await page.click("#btn-pandora-close");
+await page.waitForTimeout(300);
+const pandoraClosed = await page.evaluate(() => document.getElementById("pandora-box").classList.contains("hidden"));
+
+const result = { advanceClicked, ageNow, godPicked, afterChoice, afterCast, slotCount, pandoraCards, pandoraAfter, pandoraClosed, problems };
 writeFileSync(join(outputFolder, "console.log"), messages.join("\n") + "\n");
 console.log(JSON.stringify(result, null, 2));
 await browser.close();
@@ -112,5 +130,10 @@ const ok =
   godPicked !== null &&
   afterChoice.powers.includes("restoration") &&
   afterCast.used.length === 1 &&
-  afterCast.targeting === null;
+  afterCast.targeting === null &&
+  slotCount === 4 &&
+  pandoraCards === 4 &&
+  pandoraAfter.powers.length === 3 &&
+  pandoraAfter.slots === 4 &&
+  pandoraClosed;
 if (!ok) process.exit(1);

@@ -180,6 +180,37 @@ const RAW_UNIT_DEFS: readonly UnitDef[] = [
     model: "hippeus",
   },
 
+  // Hades' fallen soldiers return as Shades; Poseidon's towns raise Militia
+  // when buildings fall. Neither is trained: both are raised by events.
+  {
+    id: "shade",
+    name: "Shade",
+    role: "myth",
+    unitClass: "myth",
+    speed: 4.2,
+    radius: 0.5,
+    hitPoints: 45,
+    sight: 9,
+    attack: { damage: 8, type: "pierce", range: 1.3, rate: 1.6 },
+    armor: { hack: 0, pierce: 2, crush: 0 },
+    counters: { infantry: 1.5, worker: 1.5 },
+    model: "sentinel",
+  },
+  {
+    id: "greek-militia",
+    name: "Militia",
+    role: "soldier",
+    unitClass: "infantry",
+    speed: 3.6,
+    radius: 0.5,
+    hitPoints: 55,
+    sight: 6,
+    attack: { damage: 6, type: "hack", range: 1.2, rate: 1.3 },
+    armor: { hack: 0, pierce: 1, crush: 0 },
+    counters: { infantry: 1.25 },
+    model: "villager",
+  },
+
   // Greek myth units (milestone 5). Heroes beat myth units, myth units beat soldiers.
   {
     id: "minotaur",
@@ -345,6 +376,28 @@ const RAW_UNIT_DEFS: readonly UnitDef[] = [
     attack: { damage: 30, type: "crush", range: 1.6, rate: 1.5 },
     armor: { hack: 8, pierce: 11, crush: 6 }, counters: { myth: 2, worker: 1.5 },
     cost: { food: 300, gold: 150 }, trainTime: 40, trainsAt: "greek-town-center", minAge: "classical", model: "hersir",
+  },
+  // Fall of the Trident cast: Arkantos and those who stood against him.
+  {
+    id: "greek-arkantos", name: "Arkantos", role: "hero", unitClass: "hero",
+    speed: 4.5, radius: 0.65, hitPoints: 560, sight: 9,
+    attack: { damage: 30, type: "hack", range: 1.5, rate: 1.3 },
+    armor: { hack: 8, pierce: 12, crush: 6 }, counters: { myth: 2.5, worker: 1.5, building: 1.5 },
+    cost: { food: 300, gold: 150 }, trainTime: 40, trainsAt: "greek-town-center", minAge: "classical", model: "jason",
+  },
+  {
+    id: "kamos", name: "Kamos", role: "myth", unitClass: "myth",
+    speed: 4.3, radius: 0.85, hitPoints: 950, sight: 8,
+    attack: { damage: 42, type: "hack", range: 1.7, rate: 1.8 },
+    armor: { hack: 7, pierce: 10, crush: 6 }, counters: { infantry: 2, building: 2, hero: 1.5 },
+    model: "minotaur", ability: { kind: "charge", cooldown: 6, damage: 25, distance: 3 },
+  },
+  {
+    id: "gargarensis", name: "Gargarensis", role: "myth", unitClass: "myth",
+    speed: 3.9, radius: 1.0, hitPoints: 1350, sight: 9,
+    attack: { damage: 48, type: "crush", range: 2.0, rate: 2.0 },
+    armor: { hack: 9, pierce: 12, crush: 8 }, counters: { infantry: 2, building: 2.5, hero: 1.5 },
+    model: "cyclops", ability: { kind: "throw", cooldown: 7, damage: 35, distance: 4 },
   },
   // Greek navy (milestone 8): fishing, transport, and the three warship roles.
   {

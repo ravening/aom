@@ -472,6 +472,23 @@ function buildJuggernaut(): UnitModel {
   return { body: body.build(), accent: accent.build() };
 }
 
+/** A raven: Odin's flying scout, built nose-first along +Z like the humanoids. */
+function buildRaven(): UnitModel {
+  const body = new ModelBuilder(153);
+  const black = new Color("#23232e");
+  const wing = new Color("#34343f");
+  // Body along Z (head at +Z), broad wings along X, wedge tail at -Z.
+  body.add(new SphereGeometry(0.3, 9, 7), black, { y: 0.55, sx: 0.85, sy: 0.75, sz: 1.6, jitter: 0.05 });
+  body.add(new SphereGeometry(0.18, 8, 6), black, { y: 0.68, z: 0.42, jitter: 0.04 });
+  body.add(new ConeGeometry(0.07, 0.3, 6), new Color("#8a8a7a"), { y: 0.66, z: 0.66, rx: Math.PI / 2 });
+  body.add(new BoxGeometry(1.7, 0.05, 0.55), wing, { y: 0.66, x: -0.85, rz: 0.18 });
+  body.add(new BoxGeometry(1.7, 0.05, 0.55), wing, { y: 0.66, x: 0.85, rz: -0.18 });
+  body.add(new BoxGeometry(0.42, 0.04, 0.5), wing, { y: 0.52, z: -0.55, rx: 0.15 });
+  const accent = new ModelBuilder(154);
+  accent.add(new BoxGeometry(0.3, 0.06, 0.3), WHITE, { y: 0.72, z: 0.05 });
+  return { body: body.build(), accent: accent.build() };
+}
+
 /** A pegasus: a white winged horse. */
 function buildPegasus(): UnitModel {
   const body = new ModelBuilder(151);
@@ -1273,6 +1290,7 @@ export function buildUnitModels(): UnitModels {
     pentekonter: buildPentekonter(),
     juggernaut: buildJuggernaut(),
     pegasus: buildPegasus(),
+    raven: buildRaven(),
     // Egyptians.
     laborer: buildLaborer(),
     pharaoh: buildPharaoh(),

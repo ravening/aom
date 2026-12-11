@@ -46,8 +46,22 @@ export const CHEAT_DEFS: readonly CheatDef[] = [
   { code: "FEAR THE FORAGE", description: "Berry bushes come alive", since: 3 },
 ];
 
-const BY_CODE = new Map(CHEAT_DEFS.map((def) => [def.code, def]));
+/**
+ * Cheat lookup is forgiving about apostrophes and spacing: the canonical
+ * AoM spelling is "PANDORA'S BOX" (with the apostrophe), and a player typing
+ * it exactly as every guide lists it must not silently get an ordinary chat
+ * message instead of the cheat.
+ */
+function normalizeCode(code: string): string {
+  return code
+    .replace(/[‘’'`]/g, "")
+    .toUpperCase()
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+const BY_CODE = new Map(CHEAT_DEFS.map((def) => [normalizeCode(def.code), def]));
 
 export function cheatDef(code: string): CheatDef | undefined {
-  return BY_CODE.get(code.toUpperCase().trim());
+  return BY_CODE.get(normalizeCode(code));
 }

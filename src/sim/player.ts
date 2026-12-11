@@ -42,13 +42,15 @@ export class Player {
   instant = false;
   /** MR. MONDAY: a handicap boost for a computer player (milestone 6). */
   handicap = 1;
-  /** Whether cheat codes are allowed in this match (lobby setting, toggleable in the pause menu). */
-  cheatsAllowed = false;
+  /** Cheat codes are always on — in every mode, including the campaign. */
+  cheatsAllowed = true;
   /** Lightning mode: training and building are faster and units cost less. */
   lightning = false;
 
   constructor(id: number) {
     this.id = id;
+    // Every player starts on their own team unless the match assigns allies.
+    this.team = id;
   }
 
   add(resource: keyof Resources, amount: number): void {

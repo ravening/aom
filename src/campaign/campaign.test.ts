@@ -9,7 +9,8 @@ import { majorGod, minorGodChoices } from "../data/gods";
 import { unitDef } from "../data/units";
 import { heightAt } from "../sim/terrain";
 import { AGES } from "../sim/world";
-import { Campaign } from "./campaign";
+import { Campaign, CAMPAIGN_DIFFICULTIES } from "./campaign";
+import { CAMPAIGNS } from "./campaigns";
 import { MISSIONS } from "./missions";
 
 describe("campaign missions", () => {
@@ -66,7 +67,69 @@ describe("campaign missions", () => {
   });
 });
 
+describe("campaign shelf", () => {
+  it("holds every campaign at full length, with resolving data", () => {
+    const counts = Object.fromEntries(CAMPAIGNS.map((c) => [c.id, c.missions.length]));
+    expect(counts).toMatchObject({
+      "claw-gate": 20,
+      "fall-of-the-trident": 33,
+      "golden-gift": 4,
+      "new-atlantis": 12,
+      "learn-to-play": 3,
+    });
+    for (const camp of CAMPAIGNS) {
+      const maxAct = Math.max(...camp.missions.map((m) => m.act));
+      expect(camp.actNames.length, camp.id).toBeGreaterThanOrEqual(maxAct);
+      for (const m of camp.missions) {
+        expect(() => mapDef(m.mapId), `${camp.id}/${m.id} map`).not.toThrow();
+        expect(majorGod(m.majorGod).culture, `${camp.id}/${m.id} god culture`).toBe(m.culture);
+        for (const hero of m.startHeroes ?? []) expect(() => unitDef(hero), `${m.id} hero ${hero}`).not.toThrow();
+        for (const boss of m.enemyBosses ?? []) expect(() => unitDef(boss.defId), `${m.id} boss`).not.toThrow();
+        for (const tier of m.waveTiers ?? []) for (const defId of tier) expect(() => unitDef(defId)).not.toThrow();
+        expect(m.briefing.length, `${m.id} briefing`).toBeGreaterThan(0);
+        expect(m.objectives.length, `${m.id} objectives`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("hero-only role-play missions start with a party and no economy", () => {
+    const c = new Campaign();
+    c.setActiveCampaign("fall-of-the-trident");
+    const match = c.prepareMission(10); // Strangers
+    const world = match.world;
+    const mine = world.units.filter((u) => u.owner === 0 && u.alive);
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.every((u) => u.def.role === "hero")).toBe(true);
+    expect(world.buildings.some((b) => b.owner === 0 && b.alive)).toBe(false);
+    const boss = world.units.find((u) => u.def.id === "gargarensis");
+    expect(boss).toBeTruthy();
+    boss!.alive = false;
+    expect(c.tick(world)).toBe("won");
+  });
+});
+
 describe("Campaign runner", () => {
+  it("campaign difficulty sets the enemy AI level and speed", () => {
+    const c = new Campaign();
+    expect(c.campaignDifficulty).toBe("moderate");
+    c.setDifficulty("titan");
+    expect(c.campaignDifficulty).toBe("titan");
+    const titan = c.prepareMission(0);
+    const titanEnemy = titan.setup.players[1]!;
+    expect(titanEnemy.difficulty).toBe("titan");
+    expect(titanEnemy.handicap).toBe(CAMPAIGN_DIFFICULTIES.titan.handicap);
+    expect(titanEnemy.handicap).toBeGreaterThan(1);
+
+    c.setDifficulty("easy");
+    const easy = c.prepareMission(0);
+    const easyEnemy = easy.setup.players[1]!;
+    expect(easyEnemy.difficulty).toBe("easy");
+    expect(easyEnemy.handicap).toBeLessThan(1);
+    // The player's own setup is untouched by the choice.
+    expect(easy.setup.players[0]!.isComputer).toBe(false);
+    expect(easy.setup.players[0]!.handicap).toBe(1);
+  });
+
   it("starts locked except the first mission and unlocks on victory", () => {
     const c = new Campaign();
     expect(c.progress).toBe(0);
@@ -88,6 +151,9 @@ describe("Campaign runner", () => {
     expect(events).toContain("hidden");
     // The human is player 0 with the mission's culture and god; enemies are computers.
     expect(match.world.player(0).culture).toBe(MISSIONS[0]!.culture);
+    // Cheats are always on, mid-campaign included.
+    expect(match.setup.allowCheats).toBe(true);
+    expect(match.world.player(0).cheatsAllowed).toBe(true);
     expect(match.world.player(0).isComputer).toBe(false);
     expect(match.world.player(1).isComputer).toBe(true);
     expect(match.setup.objectives).toEqual([...MISSIONS[0]!.objectives]);

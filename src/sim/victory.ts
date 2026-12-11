@@ -3,7 +3,8 @@
  * the tracker is stepped once per tick with the world and reports events.
  */
 import type { GameSetup, VictoryCondition } from "../data/setup";
-import type { World } from "./world";
+import type { Prop } from "./terrain";
+import type { Settlement, World } from "./world";
 
 export interface VictoryEvent {
   type: "win" | "wonder-started" | "wonder-done" | "enemy-defeated";
@@ -15,12 +16,22 @@ export interface VictoryEvent {
 export interface VictorySaveState {
   timeRemaining: number;
   settlementHold: [number, number][];
+  suddenTimers?: [number, number][];
+  suddenSeen?: number[];
+  captureHold?: [number, number][];
+  hillHold?: [number, number][];
 }
 
 /** Seconds a player must hold the settlement share for the Settlement victory. */
 const SETTLEMENT_HOLD_SECONDS = 60;
 /** Share of all settlement spots needed for the Settlement victory. */
 const SETTLEMENT_SHARE = 0.6;
+/** Seconds without a Town Center before Sudden Death removes a player. */
+export const SUDDEN_DEATH_SECONDS = 120;
+/** Seconds the captured relic must be held at a Town Center. */
+export const CAPTURE_RELIC_SECONDS = 10;
+/** Seconds the centre settlement must be held for King of the Hill. */
+export const KING_OF_THE_HILL_SECONDS = 60;
 
 export class VictoryTracker {
   private readonly setup: GameSetup;
@@ -31,6 +42,17 @@ export class VictoryTracker {
   private readonly wonderAnnounced = new Set<number>();
   /** Enemy players already reported as beaten. */
   private readonly defeated = new Set<number>();
+  /** Sudden Death: seconds each player has spent without a Town Center. */
+  private readonly suddenTimers = new Map<number, number>();
+  private readonly suddenSeen = new Set<number>();
+  private readonly suddenDefeated = new Set<number>();
+  /** Capture the Relic: the designated shrine and each player's hold time. */
+  private captureProp: Prop | null = null;
+  private capturePropFound = false;
+  private readonly captureHold = new Map<number, number>();
+  /** King of the Hill: the centre settlement and its hold times. */
+  private hillSpot: Settlement | null = null;
+  private readonly hillHold = new Map<number, number>();
   private done = false;
 
   constructor(setup: GameSetup) {
@@ -50,6 +72,10 @@ export class VictoryTracker {
     return {
       timeRemaining: this.timeRemaining,
       settlementHold: [...this.settlementHold.entries()],
+      suddenTimers: [...this.suddenTimers.entries()],
+      suddenSeen: [...this.suddenSeen],
+      captureHold: [...this.captureHold.entries()],
+      hillHold: [...this.hillHold.entries()],
     };
   }
 
@@ -57,6 +83,14 @@ export class VictoryTracker {
     this.timeRemaining = state.timeRemaining;
     this.settlementHold.clear();
     for (const [player, seconds] of state.settlementHold) this.settlementHold.set(player, seconds);
+    this.suddenTimers.clear();
+    for (const [player, seconds] of state.suddenTimers ?? []) this.suddenTimers.set(player, seconds);
+    this.suddenSeen.clear();
+    for (const player of state.suddenSeen ?? []) this.suddenSeen.add(player);
+    this.captureHold.clear();
+    for (const [player, seconds] of state.captureHold ?? []) this.captureHold.set(player, seconds);
+    this.hillHold.clear();
+    for (const [player, seconds] of state.hillHold ?? []) this.hillHold.set(player, seconds);
   }
 
   /** Steps the conditions. Returns events (a win at most once). */
@@ -117,6 +151,121 @@ export class VictoryTracker {
             this.settlementHold.set(player.id, 0);
           }
         }
+      }
+    }
+
+    if (conditions.includes("relic")) {
+      if (!this.capturePropFound) {
+        this.capturePropFound = true;
+        const centreX = (world.terrain.minX + world.terrain.maxX) / 2;
+        const centreZ = (world.terrain.minZ + world.terrain.maxZ) / 2;
+        let bestDistance = Infinity;
+        for (const prop of world.props) {
+          if (prop.kind !== "relic") continue;
+          const distance = Math.hypot(prop.x - centreX, prop.z - centreZ);
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            this.captureProp = prop;
+          }
+        }
+      }
+      let holdingPlayer = -1;
+      if (this.captureProp) {
+        const carrier = world.units.find(
+          (u) => u.alive && u.hasRelic && u.owner >= 0 && (u.relicProp === this.captureProp || u.relicProp === null),
+        );
+        if (carrier) {
+          let bestTc: (typeof world.buildings)[number] | null = null;
+          let bestDistance = Infinity;
+          for (const building of world.buildings) {
+            if (!building.alive || !building.complete || building.owner !== carrier.owner) continue;
+            if (!building.def.roles.includes("settlement")) continue;
+            const distance = Math.hypot(building.x - carrier.x, building.z - carrier.z);
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              bestTc = building;
+            }
+          }
+          if (bestTc && bestDistance <= bestTc.def.radius + 3) {
+            holdingPlayer = carrier.owner;
+            const held = (this.captureHold.get(carrier.owner) ?? 0) + dt;
+            this.captureHold.set(carrier.owner, held);
+            if (held >= CAPTURE_RELIC_SECONDS) {
+              events.push({
+                type: "win",
+                player: carrier.owner,
+                message: `${world.player(carrier.owner).name} captured the Relic and held it at their Town Center. Capture the Relic!`,
+              });
+            }
+          }
+        }
+      }
+      for (const player of world.players) {
+        if (player.id !== holdingPlayer) this.captureHold.set(player.id, 0);
+      }
+    }
+
+    if (conditions.includes("suddenDeath")) {
+      for (const player of world.players) {
+        const hasTownCenter = world.buildings.some(
+          (b) => b.alive && b.owner === player.id && b.def.roles.includes("settlement"),
+        );
+        if (hasTownCenter) {
+          this.suddenSeen.add(player.id);
+          this.suddenTimers.set(player.id, 0);
+          continue;
+        }
+        if (!this.suddenSeen.has(player.id) || this.suddenDefeated.has(player.id)) continue;
+        const timer = (this.suddenTimers.get(player.id) ?? 0) + dt;
+        this.suddenTimers.set(player.id, timer);
+        if (timer >= SUDDEN_DEATH_SECONDS) {
+          this.suddenDefeated.add(player.id);
+          events.push({
+            type: "enemy-defeated",
+            player: player.id,
+            message: `${player.name} lost their Town Center and could not rebuild it in time. Sudden Death!`,
+          });
+        }
+      }
+      const others = world.players.filter((p) => p.id !== 0);
+      if (this.suddenDefeated.has(0)) {
+        const survivor = others.find((p) => !this.suddenDefeated.has(p.id));
+        if (survivor) {
+          events.push({ type: "win", player: survivor.id, message: "Your Town Center fell and was not rebuilt in time. Sudden Death!" });
+        }
+      } else if (others.length > 0 && others.every((p) => this.suddenDefeated.has(p.id))) {
+        events.push({ type: "win", player: 0, message: "Every enemy lost their Town Center. Sudden Death!" });
+      }
+    }
+
+    if (conditions.includes("kingOfTheHill")) {
+      if (!this.hillSpot && world.settlements.length > 0) {
+        const centreX = (world.terrain.minX + world.terrain.maxX) / 2;
+        const centreZ = (world.terrain.minZ + world.terrain.maxZ) / 2;
+        let bestDistance = Infinity;
+        for (const spot of world.settlements) {
+          const distance = Math.hypot(spot.x - centreX, spot.z - centreZ);
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            this.hillSpot = spot;
+          }
+        }
+      }
+      let holdingPlayer = -1;
+      if (this.hillSpot && this.hillSpot.usedBy >= 0) {
+        holdingPlayer = this.hillSpot.usedBy;
+        const held = (this.hillHold.get(holdingPlayer) ?? 0) + dt;
+        this.hillHold.set(holdingPlayer, held);
+        if (held >= KING_OF_THE_HILL_SECONDS) {
+          events.push({
+            type: "win",
+            player: holdingPlayer,
+            message: `${world.player(holdingPlayer).name} held the centre settlement. King of the Hill!`,
+          });
+        }
+      }
+      for (const player of world.players) {
+        if (player.id !== holdingPlayer) this.hillHold.set(player.id, 0);
       }
     }
 
@@ -189,10 +338,14 @@ export function objectiveLines(setup: GameSetup): string[] {
     wonder: "Wonder: build a Wonder and keep it standing for the countdown.",
     settlement: "Settlement: hold 60% of all settlement spots for 60 seconds.",
     timelimit: `Time limit: highest score when the clock runs out (${setup.timeLimitMinutes} min).`,
+    relic: "Capture the Relic: carry the central relic to your Town Center and hold it there for 10 seconds.",
+    suddenDeath: "Sudden Death: if your Town Center falls, rebuild within 2 minutes or you are out.",
+    kingOfTheHill: "King of the Hill: hold a Town Center on the centre settlement for 60 seconds.",
   };
   for (const v of setup.victories) lines.push(names[v]);
   if (setup.mode === "nomad") lines.push("Nomad: you start without a Town Center. Claim a settlement spot and build one.");
   if (setup.mode === "deathmatch") lines.push("Deathmatch: you start in the Mythic Age with a great army.");
   if (setup.mode === "lightning") lines.push("Lightning: everything trains and builds faster and costs less.");
+  if (setup.mode === "treaty") lines.push("Treaty: no attacks for the first five minutes.");
   return lines;
 }

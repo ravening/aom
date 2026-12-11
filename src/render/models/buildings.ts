@@ -202,6 +202,22 @@ function buildWall(P: Palette = PALETTES.greek): UnitModel {
   return { body: body.build(), accent: accent.build() };
 }
 
+/** A gate: twin pillars, a lintel and half-open doors between wall segments. */
+function buildGate(P: Palette = PALETTES.greek): UnitModel {
+  const body = new ModelBuilder(217);
+  body.add(new BoxGeometry(0.55, 2.2, 0.6), P.stone, { x: -1.0, y: 1.1, jitter: 0.05 });
+  body.add(new BoxGeometry(0.55, 2.2, 0.6), P.stone, { x: 1.0, y: 1.1, jitter: 0.05 });
+  body.add(new BoxGeometry(2.9, 0.55, 0.7), P.stoneDark, { y: 2.35, jitter: 0.05 });
+  body.add(new BoxGeometry(0.35, 0.4, 0.65), P.stoneDark, { x: -1.0, y: 2.8, jitter: 0.05 });
+  body.add(new BoxGeometry(0.35, 0.4, 0.65), P.stoneDark, { x: 1.0, y: 2.8, jitter: 0.05 });
+  // Half-open timber doors.
+  body.add(new BoxGeometry(0.85, 1.7, 0.1), P.woodDark, { x: -0.62, y: 0.85, z: 0.1, ry: 0.5 });
+  body.add(new BoxGeometry(0.85, 1.7, 0.1), P.woodDark, { x: 0.62, y: 0.85, z: 0.1, ry: -0.5 });
+  const accent = new ModelBuilder(218);
+  accent.add(new BoxGeometry(0.7, 0.3, 0.06), WHITE, { y: 1.65, z: 0.38 });
+  return { body: body.build(), accent: accent.build() };
+}
+
 function buildTower(P: Palette = PALETTES.greek): UnitModel {
 
   const body = new ModelBuilder(215);
@@ -330,6 +346,7 @@ export function buildBuildingModels(): BuildingModels {
     townCenter: buildTownCenter(),
     barracks: buildBarracks(),
     wall: buildWall(),
+    gate: buildGate(),
     tower: buildTower(),
     temple: buildTemple(),
     fortress: buildFortress(),
@@ -343,6 +360,9 @@ export function buildBuildingModels(): BuildingModels {
     egyptianLumberCamp: buildStorehouse(e),
     egyptianMiningCamp: buildGranary(e),
     egyptianMarket: buildFortress(e),
+    greekMarket: buildFortress(),
+    norseMarket: buildFortress(n),
+    atlanteanMarket: buildFortress(a),
     egyptianBarracks: buildBarracks(e),
     egyptianStable: buildBarracks(e),
     egyptianSiegeWorkshop: buildFortress(e),

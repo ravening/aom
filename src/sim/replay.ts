@@ -20,6 +20,7 @@ export interface ActionEntry {
     | "move"
     | "gather"
     | "build"
+    | "worship"
     | "garrison"
     | "unload"
     | "delete"
@@ -28,6 +29,8 @@ export interface ActionEntry {
     | "research"
     | "attack"
     | "attackMove"
+    | "trade"
+    | "market"
     | "age"
     | "god"
     | "power"
@@ -68,7 +71,7 @@ export function applyAction(world: World, entry: ActionEntry, chat?: (text: stri
     case "move": {
       const units = unitsByIds(world, a[0] as number[]);
       if (units.length === 0) return false;
-      world.moveOrder(units, a[1] as number, a[2] as number);
+      world.moveOrder(units, a[1] as number, a[2] as number, a[3] as never);
       return true;
     }
     case "gather": {
@@ -89,6 +92,13 @@ export function applyAction(world: World, entry: ActionEntry, chat?: (text: stri
       const building = world.buildings.find((b) => b.id === (a[1] as number));
       if (units.length === 0 || !building) return false;
       world.buildOrder(units, building);
+      return true;
+    }
+    case "worship": {
+      const units = unitsByIds(world, a[0] as number[]);
+      const building = world.buildings.find((b) => b.id === (a[1] as number));
+      if (units.length === 0 || !building) return false;
+      world.worshipOrder(units, building);
       return true;
     }
     case "garrison": {
@@ -131,7 +141,7 @@ export function applyAction(world: World, entry: ActionEntry, chat?: (text: stri
     }
     case "attackMove": {
       const units = (a[0] as number[]).map((id) => world.units.find((u) => u.id === id)).filter((u) => u !== undefined);
-      world.attackMoveOrder(units, a[1] as number, a[2] as number);
+      world.attackMoveOrder(units, a[1] as number, a[2] as number, a[3] as never);
       return true;
     }
     case "attack": {
@@ -139,6 +149,19 @@ export function applyAction(world: World, entry: ActionEntry, chat?: (text: stri
       const target = resolveTarget(world, a[1] as RecordedTarget);
       if (units.length === 0 || !(target instanceof Unit || target instanceof Building)) return false;
       world.attackOrder(units, target);
+      return true;
+    }
+    case "trade": {
+      const units = unitsByIds(world, a[0] as number[]);
+      if (units.length === 0) return false;
+      const destination = a[1] === null || a[1] === undefined ? undefined : world.buildings.find((b) => b.id === (a[1] as number));
+      world.tradeOrder(units, destination);
+      return true;
+    }
+    case "market": {
+      const market = world.buildings.find((b) => b.id === (a[0] as number));
+      if (!market) return false;
+      world.exchangeAtMarket(market, a[1] as never, a[2] as never, a[3] as number);
       return true;
     }
     case "age":

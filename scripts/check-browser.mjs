@@ -47,7 +47,7 @@ await page.keyboard.down("ArrowUp");
 await page.waitForTimeout(1200);
 await page.keyboard.up("ArrowUp");
 await page.mouse.move(640, 380);
-await page.mouse.wheel(0, -900);
+await page.mouse.wheel(0, 900);
 await page.waitForTimeout(2500);
 await page.screenshot({ path: join(outputFolder, "3-zoomed.png") });
 

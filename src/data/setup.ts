@@ -16,22 +16,26 @@ export const SIZE_CELLS: Record<MapSize, number> = {
   giant: 195,
 };
 
-export type GameMode = "supremacy" | "deathmatch" | "lightning" | "nomad";
+export type GameMode = "supremacy" | "deathmatch" | "lightning" | "nomad" | "treaty";
 
 export const GAME_MODES: readonly { id: GameMode; name: string; description: string }[] = [
   { id: "supremacy", name: "Supremacy", description: "Standard game: start in the Archaic Age and destroy the enemy." },
   { id: "deathmatch", name: "Deathmatch", description: "Start in the Mythic Age with a large army and plenty of resources." },
   { id: "lightning", name: "Lightning", description: "Training and building are faster and units cost less, for short matches." },
   { id: "nomad", name: "Nomad", description: "No Town Center at the start: find a settlement spot and build one." },
+  { id: "treaty", name: "Treaty", description: "Five minutes of peace: no attacks while both towns grow." },
 ];
 
-export type VictoryCondition = "conquest" | "wonder" | "settlement" | "timelimit";
+export type VictoryCondition = "conquest" | "wonder" | "settlement" | "timelimit" | "relic" | "suddenDeath" | "kingOfTheHill";
 
 export const VICTORY_OPTIONS: readonly { id: VictoryCondition; name: string; description: string }[] = [
   { id: "conquest", name: "Conquest", description: "Destroy all enemy buildings and units." },
   { id: "wonder", name: "Wonder", description: "Build a Wonder and keep it standing until the countdown ends." },
   { id: "settlement", name: "Settlement", description: "Hold at least 60% of all settlement spots for 60 seconds." },
   { id: "timelimit", name: "Time limit", description: "When the time runs out, the player with the highest score wins." },
+  { id: "relic", name: "Capture the Relic", description: "Carry the central relic to your Town Center and hold it there for 10 seconds." },
+  { id: "suddenDeath", name: "Sudden Death", description: "Lose your Town Center and fail to rebuild within 2 minutes and you are out." },
+  { id: "kingOfTheHill", name: "King of the Hill", description: "Hold a Town Center on the centre settlement for 60 seconds." },
 ];
 
 export interface PlayerSetup {
@@ -59,6 +63,8 @@ export interface GameSetup {
   gameSpeed: number;
   allowCheats: boolean;
   revealMap: boolean;
+  /** Locked alliances: team assignments stand for the whole match. */
+  diplomacyLocked?: boolean;
   /** Fixed seed; a random one is chosen when zero. */
   seed: number;
   /** Campaign missions put their own objectives here; the score screen shows them first. */

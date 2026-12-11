@@ -54,6 +54,7 @@ const MODE_RESOURCES: Record<string, { food: number; wood: number; gold: number;
   deathmatch: { food: 1500, wood: 1500, gold: 1500, favor: 100 },
   lightning: { food: 250, wood: 250, gold: 150, favor: 10 },
   nomad: { food: 300, wood: 250, gold: 100, favor: 0 },
+  treaty: { food: 100, wood: 100, gold: 50, favor: 0 },
 };
 
 /** Builds the world for a setup: map, players, starting towns and units. */
@@ -68,6 +69,43 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
     playerCount: setup.players.length,
   });
 
+  // Capture the Relic: the prize shrine stands at the centre of the map.
+  if (setup.victories.includes("relic")) {
+    const centreX = (gen.terrain.minX + gen.terrain.maxX) / 2;
+    const centreZ = (gen.terrain.minZ + gen.terrain.maxZ) / 2;
+    const freeCell = world.grid.nearestFree(centreX, centreZ, 24);
+    const spot = freeCell ? world.grid.cellCentre(freeCell.cx, freeCell.cz) : { x: centreX, z: centreZ };
+    let prize = world.props.find((p) => p.kind === "relic") ?? null;
+    if (!prize) {
+      prize = { kind: "relic", x: spot.x, z: spot.z, rotation: 0, scale: 1, resource: null, amount: 1, relicId: "aegis-shield" };
+      world.props.push(prize);
+      gen.props.push(prize);
+    } else {
+      (prize as { x: number }).x = spot.x;
+      (prize as { z: number }).z = spot.z;
+      prize.amount = 1;
+    }
+    world.grid.blockCircle(spot.x, spot.z, 1.2);
+  }
+
+  // King of the Hill always has a centre settlement to fight over.
+  if (setup.victories.includes("kingOfTheHill")) {
+    const centreX = (gen.terrain.minX + gen.terrain.maxX) / 2;
+    const centreZ = (gen.terrain.minZ + gen.terrain.maxZ) / 2;
+    const hasCentre = world.settlements.some((s) => Math.hypot(s.x - centreX, s.z - centreZ) < 6);
+    if (!hasCentre) {
+      const freeCell = world.grid.nearestFree(centreX, centreZ, 24);
+      if (freeCell) {
+        const spot = world.grid.cellCentre(freeCell.cx, freeCell.cz);
+        world.settlements.push({ x: spot.x, z: spot.z, usedBy: -1 });
+      }
+    }
+  }
+
+  // Treaty: five minutes without fighting while both towns grow.
+  if (setup.mode === "treaty") world.ceasefireUntil = 300 * 20;
+  if (setup.diplomacyLocked) world.diplomacyLocked = true;
+
   for (const ps of setup.players) {
     const player = world.addPlayer();
     player.culture = ps.culture;
@@ -77,7 +115,8 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
     player.team = ps.team;
     player.isComputer = ps.isComputer;
     player.handicap = ps.handicap;
-    player.cheatsAllowed = setup.allowCheats;
+    // Cheats are always enabled, whatever a lobby/editor setup remembered.
+    player.cheatsAllowed = true;
     player.explored = setup.revealMap;
     const resources = MODE_RESOURCES[setup.mode] ?? MODE_RESOURCES.supremacy!;
     player.resources.food = resources.food;
@@ -95,7 +134,7 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
   // On foot-playable maps the towns must be joined by land: a lake or a ridge
   // between them would leave the players unable to ever reach each other. Sea
   // maps are left alone, since there the fleet is the way across.
-  const connectedStarts = map.type === "land" || map.type === "river";
+  const connectedStarts = map.type !== "sea";
   // The first town also goes on the main landmass when the map has one, so the
   // game never opens in a corner cut off from the rest of the world.
   const main = world.grid.mainLand;
@@ -106,8 +145,55 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
       if (world.grid.areConnected(free[i]!.x, free[i]!.z, anchor.x, anchor.z)) onMain.push(i);
     }
   }
-  for (const ps of setup.players) {
-    // Pick the free spot closest to the point opposite the already-placed players.
+  // Fallback when the spot list runs out (or its best offer is still too
+  // close): the walkable cell farthest from every town placed so far, so
+  // late players still start at the opposite end instead of on top of
+  // player 1. Cells must sit on land big enough for a town (60+ cells);
+  // on foot-playable maps the cell must also be land-connected to the
+  // first town, so armies can actually march between the bases.
+  const farthestFreeCell = (): { x: number; z: number } => {
+    const scored: { x: number; z: number; cx: number; cz: number; score: number }[] = [];
+    for (let cz = 0; cz < world.grid.rows; cz += 2) {
+      for (let cx = 0; cx < world.grid.cols; cx += 2) {
+        if (world.grid.isBlockedCell(cx, cz)) continue;
+        const centre = world.grid.cellCentre(cx, cz);
+        let score: number;
+        if (startSpots.length === 0) {
+          score = Math.hypot(centre.x, centre.z);
+        } else {
+          score = Infinity;
+          for (const placed of startSpots) score = Math.min(score, Math.hypot(centre.x - placed.x, centre.z - placed.z));
+        }
+        scored.push({ ...centre, cx, cz, score });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const anchor = startSpots[0];
+    const reachable =
+      connectedStarts && anchor && startSpots.length > 0 ? world.grid.reachableCells(anchor.x, anchor.z) : null;
+    const cols = world.grid.cols;
+    const bigEnough = (p: { x: number; z: number }): boolean => world.grid.componentSizeAt(p.x, p.z, 60) >= 60;
+    // Pass 1: connected (on foot maps) and on land big enough for a town.
+    // Pass 2: connected, any size. Pass 3: best effort overall.
+    for (const requireSize of [true, false]) {
+      let sizeChecks = 0;
+      for (const candidate of scored) {
+        if (reachable && !reachable.has(candidate.cz * cols + candidate.cx)) continue;
+        if (requireSize) {
+          if (++sizeChecks > 300) break;
+          if (!bigEnough(candidate)) continue;
+        }
+        return candidate;
+      }
+    }
+    return scored[0] ?? { x: 0, z: 0 };
+  };
+
+  for (const _ps of setup.players) {
+    // Maximin assignment: every player after the first takes the spot whose
+    // nearest already-placed town is farthest away, so bases sit at opposite
+    // ends of the map instead of clustering. The first town takes the spot
+    // farthest from the centre (on the main landmass when there is one).
     let bestIndex = -1;
     let bestScore = -Infinity;
     const anchor = startSpots[0];
@@ -125,23 +211,30 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
     }
     for (const i of candidates) {
       const spot = free[i]!;
-      let score = Math.hypot(spot.x, spot.z); // prefer away from centre first
-      for (const placed of startSpots) score -= Math.hypot(spot.x - placed.x, spot.z - placed.z) * 0.5;
-      // Alternate sides: player 0 near centre-ish, others far.
-      if (ps.slot % 2 === 1) score = -score;
+      let score: number;
+      if (startSpots.length === 0) {
+        score = Math.hypot(spot.x, spot.z);
+      } else {
+        score = Infinity;
+        for (const placed of startSpots) score = Math.min(score, Math.hypot(spot.x - placed.x, spot.z - placed.z));
+        // Tie-break towards the edges: equal spacing, but not the centre.
+        score += Math.hypot(spot.x, spot.z) * 0.01;
+      }
       if (score > bestScore) {
         bestScore = score;
         bestIndex = i;
       }
     }
-    if (bestIndex >= 0) {
+    // A spot only counts as "far" when it is a good stretch across the map;
+    // otherwise the farthest buildable cell wins, so clustered spot lists
+    // cannot put two bases in the same corner.
+    const mapWidth = world.terrain.maxX - world.terrain.minX;
+    const tooClose = startSpots.length > 0 && bestScore < mapWidth * 0.5;
+    if (bestIndex >= 0 && !tooClose) {
       used.add(bestIndex);
       startSpots.push({ x: free[bestIndex]!.x, z: free[bestIndex]!.z });
     } else {
-      // No settlement left (a tiny or water-heavy map): start on any walkable ground.
-      const cell = world.grid.nearestFree(0, 0, Math.max(world.grid.cols, world.grid.rows));
-      const centre = cell ? world.grid.cellCentre(cell.cx, cell.cz) : { x: 0, z: 0 };
-      startSpots.push({ x: centre.x, z: centre.z });
+      startSpots.push(farthestFreeCell());
     }
   }
 
@@ -164,13 +257,22 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
       for (let k = 0; k < start.count; k++) {
         const angle = rng.range(0, Math.PI * 2);
         const distance = 2.5 + k * 1.2;
-        world.spawn(start.defId, i, townX + Math.cos(angle) * distance, townZ + Math.sin(angle) * distance);
+        const unit = world.spawn(start.defId, i, townX + Math.cos(angle) * distance, townZ + Math.sin(angle) * distance);
+        world.ensureOnTownComponent(unit);
+      }
+    }
+    // Thor starts with Dwarves at his side, mining gold from the first minute.
+    if (ps.majorGod === "thor") {
+      for (let k = 0; k < 2; k++) {
+        const unit = world.spawn("norse-dwarf", i, townX - 2 - k * 1.5, townZ + 3);
+        world.ensureOnTownComponent(unit);
       }
     }
     // Nomad: extra workers so the town can be founded quickly.
     if (nomad) {
       for (let k = 0; k < 2; k++) {
-        world.spawn(cult.workers[0]!, i, townX + 2 + k * 1.5, townZ + 3);
+        const unit = world.spawn(cult.workers[0]!, i, townX + 2 + k * 1.5, townZ + 3);
+        world.ensureOnTownComponent(unit);
       }
     }
     // Deathmatch: a ready army around the town, from this culture's military buildings.
@@ -188,7 +290,8 @@ export function buildMatch(setup: GameSetup): BuiltMatch {
         });
       for (let k = 0; k < 8 && militaryIds.length > 0; k++) {
         const defId = militaryIds[k % militaryIds.length]!;
-        world.spawn(defId, i, townX + Math.cos(k) * 5, townZ + Math.sin(k) * 5);
+        const unit = world.spawn(defId, i, townX + Math.cos(k) * 5, townZ + Math.sin(k) * 5);
+        world.ensureOnTownComponent(unit);
       }
     }
     // Huntable animals near each town (neutral, owned by nobody's enemy list).

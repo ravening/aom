@@ -5,15 +5,27 @@
  * tested without a browser.
  */
 import { buildingDef } from "../data/buildings";
-import { godOfMythUnit, minorGod, minorGodChoices } from "../data/gods";
+import { godOfMythUnit, majorGodBonus, minorGod, minorGodChoices, type MajorGodBonus } from "../data/gods";
 import type { ActionEntry } from "./replay";
 import { godPower } from "../data/powers";
 import { addEffect, neutralEffect, technology, technologiesFor, type TechEffect } from "../data/technologies";
 import { allUnitDefs, CLASS_TRIANGLE, unitDef, type Attack, type UnitClass, type UnitDef } from "../data/units";
-import { PathGrid, type PathPoint } from "../path/grid";
+import { PathGrid, type CellBlockedPredicate, type PathPoint } from "../path/grid";
+import { relicDef, relicDefAt, type RelicEffect } from "../data/relics";
+import {
+  INITIAL_MARKET_RATES,
+  MARKET_MAX_RATE,
+  MARKET_MIN_RATE,
+  MARKET_RATE_STEP,
+  TRADE_STOP_SECONDS,
+  caravanIncome,
+  type MarketRates,
+  type MarketResource,
+} from "../data/trade";
 import { Building, checkPlacement, type PlacementResult } from "./buildings";
 export { Building } from "./buildings";
 import { Player, type Age, type Resources } from "./player";
+import type { TriggerDef, TriggerEvent } from "./triggers";
 import { heightAt, slopeAt, type Prop, type Terrain } from "./terrain";
 import { Rng } from "./rng";
 
@@ -21,10 +33,13 @@ function heightAtSafe(terrain: Terrain, x: number, z: number): number {
   return heightAt(terrain, x, z);
 }
 
-export type UnitState = "idle" | "move" | "gather" | "build" | "attack";
+export type UnitState = "idle" | "move" | "gather" | "build" | "attack" | "worship" | "trade";
 
 /** How a unit reacts to enemies on its own. */
 export type Stance = "aggressive" | "defensive" | "stand" | "noAttack";
+
+/** Battlefield formations a group can hold while it moves and fights. */
+export type FormationKind = "box" | "line" | "wedge" | "turtle";
 
 /** The ages in order. */
 export const AGES: readonly Age[] = ["archaic", "classical", "heroic", "mythic"];
@@ -103,8 +118,6 @@ export class Unit {
   state: UnitState = "idle";
   path: PathPoint[] | null = null;
   pathIndex = 0;
-  /** Distance walked since the last order, used to animate the legs. */
-  animPhase = 0;
   /** The position the unit was at on the previous tick, for smooth drawing. */
   prevX: number;
   prevZ: number;
@@ -123,10 +136,24 @@ export class Unit {
   // Build order details.
   buildTarget: Building | null = null;
 
+  // Worship order details (Greek villagers praying at a Temple for favour).
+  worshipTarget: Building | null = null;
+
+  // Caravan trade-route details: shuttle between two markets for gold.
+  tradeFrom: Building | null = null;
+  tradeTo: Building | null = null;
+  tradePhase: "toDestination" | "atDestination" | "toOrigin" | "atOrigin" = "toDestination";
+  tradeTimer = 0;
+
   // Combat details.
   stance: Stance = "aggressive";
   /** Where an attack-move is heading, so the walk resumes after every fight. */
   attackMoveTo: { x: number; z: number } | null = null;
+  /** The formation this unit is holding, and the slot it belongs to. */
+  formation: FormationKind | null = null;
+  formationSlot: { x: number; z: number } | null = null;
+  /** True when the current fight target was picked up while in formation. */
+  heldByFormation = false;
   /** Seconds until a myth unit's special attack is ready again. */
   abilityCooldown = 0;
   /** Tick until which the unit cannot move or fight (petrified or stunned). */
@@ -149,6 +176,9 @@ export class Unit {
   tempDefUntil = 0;
   /** A relic this hero carries. */
   hasRelic = false;
+  /** Which relic the hero carries, and the shrine prop it came from. */
+  relicId: string | null = null;
+  relicProp: Prop | null = null;
   /** Id of the building or transport ship this unit is garrisoned in, or null. Garrisoned units are not drawn or attacked. */
   garrisonedIn: number | null = null;
   /** Ids of units garrisoned inside this unit (transport ships only). */
@@ -186,6 +216,46 @@ function formationOffset(index: number): { dx: number; dz: number } {
   const angle = (slot / Math.min(6, index)) * Math.PI * 2 + ring * 0.7;
   const distance = ring * 1.4;
   return { dx: Math.cos(angle) * distance, dz: Math.sin(angle) * distance };
+}
+
+/** Local formation offsets: `right` across the front, `forward` towards the enemy. */
+function formationLocalOffsets(count: number, kind: FormationKind): { right: number; forward: number }[] {
+  const spacing = kind === "turtle" ? 1.15 : 1.55;
+  const offsets: { right: number; forward: number }[] = [];
+  if (kind === "line") {
+    for (let i = 0; i < count; i++) offsets.push({ right: (i - (count - 1) / 2) * spacing, forward: 0 });
+    return offsets;
+  }
+  if (kind === "wedge") {
+    let placed = 0;
+    for (let row = 0; placed < count; row++) {
+      const inRow = Math.min(row + 1, count - placed);
+      for (let j = 0; j < inRow; j++) {
+        offsets.push({ right: (j - (inRow - 1) / 2) * spacing, forward: -row * spacing * 0.9 });
+        placed++;
+      }
+    }
+    return offsets;
+  }
+  const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
+  const rows = Math.ceil(count / cols);
+  for (let i = 0; i < count; i++) {
+    const row = Math.floor(i / cols);
+    const col = i % cols;
+    offsets.push({
+      right: (col - (cols - 1) / 2) * spacing,
+      forward: ((rows - 1) / 2 - row) * spacing,
+    });
+  }
+  return offsets;
+}
+
+/** Front-to-back order in a formation: melee first, ranged behind, the rest last. */
+function formationPriority(unit: Unit): number {
+  if (unit.def.attack?.ranged) return 1;
+  if (unit.def.role === "soldier" || unit.def.role === "hero" || unit.def.role === "myth" || unit.def.role === "scout") return 0;
+  if (unit.def.role === "worker") return 2;
+  return 3;
 }
 
 export interface WorldOptions {
@@ -247,6 +317,33 @@ export class World {
   favorRate = 0;
   /** Plague-of-serpents zones: damage over time. */
   readonly drainZones: { owner: number; x: number; z: number; radius: number; damage: number; until: number; nextHit: number }[] = [];
+  /** Scenario triggers (campaign/editor): evaluated every tick, see triggers.ts. */
+  triggers: TriggerDef[] = [];
+  /** Live market rates (gold per unit of resource); trades push them around. */
+  marketRates: MarketRates = { ...INITIAL_MARKET_RATES };
+  /** Locked diplomacy: team assignments can no longer change mid-match. */
+  diplomacyLocked = false;
+  /** Events fired by triggers for the game/UI layer to consume each frame. */
+  readonly triggerEvents: TriggerEvent[] = [];
+  private firedTriggers = new Set<string>();
+
+  /** Scenario triggers plus fired ids, for save files. */
+  serializeTriggers(): { defs: TriggerDef[]; fired: string[] } {
+    return { defs: this.triggers, fired: [...this.firedTriggers] };
+  }
+
+  restoreTriggers(data: { defs: TriggerDef[]; fired: string[] }): void {
+    this.triggers = data.defs ?? [];
+    this.firedTriggers = new Set(data.fired ?? []);
+  }
+  private readonly triggerKills = new Map<string, number>();
+  /** Every gate ever placed, so per-tick gate checks stay cheap. */
+  private readonly gates: Building[] = [];
+  /** Per-tick cache of town-wide relic multipliers, by owner. */
+  private relicCacheTick = -1;
+  private relicCache = new Map<number, { favor: number; gather: number; trainSpeed: number }>();
+  private readonly triggerLosses = new Map<number, number>();
+  private readonly triggerAreaInside = new Map<string, Set<number>>();
   private tickCount = 0;
   /** Per-world id counters: a replay rebuilds a fresh world, so ids must start at 1 again. */
   private nextUnitId = 1;
@@ -284,7 +381,12 @@ export class World {
     // Never fewer spots than players: every player needs a town.
     const wanted = Math.max(count + extra.length, playerCount);
     const rng = new Rng(0x5e77);
-    const components = this.grid.landComponents(30);
+    // Small-island maps (Archipelago/Islands at small size) may have no
+    // landmass of 30+ cells at all; widen the net before giving up, so
+    // every player still gets a real town spot instead of the map centre.
+    let components = this.grid.landComponents(30);
+    if (components.length === 0) components = this.grid.landComponents(8);
+    if (components.length === 0) components = this.grid.landComponents(1);
     if (components.length === 0) return;
     const totalSize = components.reduce((sum, c) => sum + c.size, 0) || 1;
     const maxRadius = this.terrain.cells * this.terrain.cellSize * 0.46;
@@ -340,16 +442,38 @@ export class World {
       if (this.settlements.length >= wanted) break;
       spread(spacing, 5, 4000);
     }
-    // Last resort: scan the grid so there is at least one spot per player.
-    const minimum = Math.max(playerCount, 1);
-    for (const spacing of [8, 6]) {
-      if (this.settlements.length >= minimum) break;
-      for (let cz = 0; cz < this.grid.rows && this.settlements.length < minimum; cz++) {
-        for (let cx = 0; cx < this.grid.cols && this.settlements.length < minimum; cx++) {
+    // Last resort: greedy farthest-point sampling over free cells, so the
+    // fill spots spread across the whole map instead of clustering in the
+    // first-scanned corner. Runs until the wanted count (at least one spot
+    // per player), relaxing the spacing floor if the map is truly cramped.
+    for (const spacing of [10, 8, 6]) {
+      if (this.settlements.length >= wanted) break;
+      const candidates: { x: number; z: number }[] = [];
+      for (let cz = 0; cz < this.grid.rows; cz += 2) {
+        for (let cx = 0; cx < this.grid.cols; cx += 2) {
+          if (this.grid.isBlockedCell(cx, cz)) continue;
           const centre = this.grid.cellCentre(cx, cz);
-          if (!clearOf(centre.x, centre.z, this.settlements, spacing, 5)) continue;
-          this.settlements.push({ x: centre.x, z: centre.z, usedBy: -1 });
+          if (heightAtSafe(this.terrain, centre.x, centre.z) < this.terrain.waterLevel + 1.0) continue;
+          if (this.settlements.some((s) => Math.hypot(s.x - centre.x, s.z - centre.z) < spacing)) continue;
+          candidates.push(centre);
         }
+      }
+      while (this.settlements.length < wanted && candidates.length > 0) {
+        let bestIndex = -1;
+        let bestScore = -Infinity;
+        for (let i = 0; i < candidates.length; i++) {
+          const c = candidates[i]!;
+          let minDistance = Infinity;
+          for (const s of this.settlements) minDistance = Math.min(minDistance, Math.hypot(s.x - c.x, s.z - c.z));
+          const score = this.settlements.length === 0 ? Math.hypot(c.x, c.z) : minDistance;
+          if (score > bestScore) {
+            bestScore = score;
+            bestIndex = i;
+          }
+        }
+        if (bestIndex < 0) break;
+        const [chosen] = candidates.splice(bestIndex, 1);
+        this.settlements.push({ x: chosen!.x, z: chosen!.z, usedBy: -1 });
       }
     }
     this.placeGoldNearSettlements();
@@ -421,7 +545,9 @@ export class World {
   /** Free settlement spots a town can actually be played from, falling back to every free spot. */
   playableSettlements(): Settlement[] {
     const playable = this.freeSettlements().filter((s) => this.isPlayableSpot(s.x, s.z));
-    return playable.length > 0 ? playable : this.freeSettlements();
+    // Never hand start-spot assignment fewer spots than players: a short
+    // list collapses everyone onto the same corner (or the centre fallback).
+    return playable.length >= Math.max(1, this.players.length) ? playable : this.freeSettlements();
   }
 
   /** Adds a player and returns it. */
@@ -475,7 +601,7 @@ export class World {
     }
     const unit = new Unit(defId, owner, px, pz);
     // Levy Training and the like: units the player trains arrive tougher.
-    const health = this.technologyEffect(owner).unitHitPoints;
+    const health = this.technologyEffect(owner).unitHitPoints * this.classHitPointsFor(owner, def.unitClass);
     if (health !== 1) unit.hp = Math.round(unit.hp * health);
     unit.id = this.nextUnitId++;
     this.units.push(unit);
@@ -503,6 +629,24 @@ export class World {
     return main ? this.grid.cellCentre(main.cx, main.cz) : null;
   }
 
+  /**
+   * Puts a newly created unit onto the walkable piece its owner's town opens
+   * onto, when it landed somewhere else. A shoreline cell that passes the
+   * "room to roam" check can still be a separate island: a starting worker
+   * there could never reach its own town. Ships and fliers are exempt.
+   */
+  ensureOnTownComponent(unit: Unit): void {
+    if (unit.def.role === "ship" || unit.def.flying) return;
+    const anchor = this.spawnAnchor(unit.owner);
+    if (!anchor) return;
+    if (this.grid.areConnected(unit.x, unit.z, anchor.x, anchor.z)) return;
+    const spot = this.reachableSpawnPoint(unit.owner, unit.x, unit.z);
+    unit.x = spot.x;
+    unit.z = spot.z;
+    unit.prevX = spot.x;
+    unit.prevZ = spot.z;
+  }
+
   /** The nearest walkable cell to (x, z) that is joined to the owner's town (or the main land). */
   private reachableSpawnPoint(owner: number, x: number, z: number): { x: number; z: number } {
     const anchor = this.spawnAnchor(owner);
@@ -514,10 +658,109 @@ export class World {
     return free ? this.grid.cellCentre(free.cx, free.cz) : { x, z };
   }
 
+  /** True when the two owners are the same player or share a team. */
+  alliedOwners(a: number, b: number): boolean {
+    if (a === b) return true;
+    if (a < 0 || b < 0) return false;
+    const pa = this.players[a];
+    const pb = this.players[b];
+    return !!pa && !!pb && pa.team === pb.team;
+  }
+
+  /** True when the two owners are at war (different teams, or one is neutral). */
+  isEnemy(a: number, b: number): boolean {
+    if (a === b) return false;
+    if (a < 0 || b < 0) return true;
+    const pa = this.players[a];
+    const pb = this.players[b];
+    if (!pa || !pb) return true;
+    return pa.team !== pb.team;
+  }
+
+  /** Changes a player's team unless diplomacy is locked for this match. */
+  setPlayerTeam(playerId: number, team: number): boolean {
+    if (this.diplomacyLocked) return false;
+    const player = this.players[playerId];
+    if (!player) return false;
+    player.team = team;
+    return true;
+  }
+
+  /** True when a completed enemy gate bars this owner from the cell. */
+  gateBlocksCellFor(owner: number, cx: number, cz: number): boolean {
+    if (owner < 0) return false;
+    const centre = this.grid.cellCentre(cx, cz);
+    for (const building of this.gates) {
+      if (!building.alive || !building.complete) continue;
+      if (this.alliedOwners(owner, building.owner)) continue;
+      if (Math.hypot(building.x - centre.x, building.z - centre.z) <= building.def.radius + this.grid.cellSize * 0.35) return true;
+    }
+    return false;
+  }
+
+  /** True when a completed enemy gate bars this owner from the world point. */
+  gateBlocksWorldFor(owner: number, x: number, z: number): boolean {
+    if (owner < 0) return false;
+    for (const building of this.gates) {
+      if (!building.alive || !building.complete) continue;
+      if (this.alliedOwners(owner, building.owner)) continue;
+      if (Math.hypot(building.x - x, building.z - z) <= building.def.radius + 0.25) return true;
+    }
+    return false;
+  }
+
+  /** The per-player cell predicate used by land pathfinding (enemy gates only). */
+  private gatePredicateFor(owner: number): CellBlockedPredicate | undefined {
+    if (owner < 0) return undefined;
+    // Snapshot the barred gates once per search: testing every building for
+    // every cell would slow A* to a crawl in a big town.
+    const gates = this.gates.filter(
+      (b) => b.alive && b.complete && !this.alliedOwners(owner, b.owner),
+    );
+    if (gates.length === 0) return undefined;
+    const reach = this.grid.cellSize * 0.35;
+    return (cx, cz) => {
+      const centre = this.grid.cellCentre(cx, cz);
+      for (const gate of gates) {
+        if (Math.hypot(gate.x - centre.x, gate.z - centre.z) <= gate.def.radius + reach) return true;
+      }
+      return false;
+    };
+  }
+
+  /** The enemy gate standing between a unit and its target, if any. */
+  private blockingGate(unit: Unit, target: Unit | Building): Building | null {
+    if (unit.def.flying || unit.def.role === "ship") return null;
+    if (!(target instanceof Unit) && target.def.gate) return null;
+    const tx = target.x;
+    const tz = target.z;
+    const dx = tx - unit.x;
+    const dz = tz - unit.z;
+    const lengthSq = dx * dx + dz * dz;
+    if (lengthSq <= 0.0001) return null;
+    let best: Building | null = null;
+    let bestT = Infinity;
+    for (const building of this.gates) {
+      if (!building.alive || !building.complete) continue;
+      if (this.alliedOwners(unit.owner, building.owner)) continue;
+      const t = ((building.x - unit.x) * dx + (building.z - unit.z) * dz) / lengthSq;
+      if (t <= 0 || t >= 1) continue;
+      const px = unit.x + dx * t;
+      const pz = unit.z + dz * t;
+      const distance = Math.hypot(building.x - px, building.z - pz);
+      if (distance <= building.def.radius + 0.9 && t < bestT) {
+        best = building;
+        bestT = t;
+      }
+    }
+    return best;
+  }
+
   /** True when this unit may not enter the cell at (x, z): land, water or nothing (flying). */
   movementBlocked(unit: Unit, x: number, z: number): boolean {
     if (unit.def.flying) return false;
     if (unit.def.role === "ship") return !this.grid.isSailableWorld(x, z);
+    if (this.gateBlocksWorldFor(unit.owner, x, z)) return true;
     return this.grid.isBlockedWorld(x, z);
   }
 
@@ -525,22 +768,84 @@ export class World {
   findPathFor(unit: Unit, fromX: number, fromZ: number, toX: number, toZ: number): PathPoint[] | null {
     if (unit.def.flying) return [{ x: fromX, z: fromZ }, { x: toX, z: toZ }];
     if (unit.def.role === "ship") return this.grid.findPathWater(fromX, fromZ, toX, toZ);
-    return this.grid.findPath(fromX, fromZ, toX, toZ);
+    return this.grid.findPath(fromX, fromZ, toX, toZ, this.gatePredicateFor(unit.owner));
   }
 
   /**
    * Orders units to walk to a point on the ground. Every unit gets its own
    * path, fanned out around the destination so the group does not stack up.
    */
-  moveOrder(units: readonly Unit[], x: number, z: number): number {
-    this.actionLog?.push({ tick: this.tickCount, op: "move", args: [units.map((u) => u.id), x, z] });
+  /** Clears a unit's formation (any non-formation order supersedes it). */
+  clearFormation(unit: Unit): void {
+    unit.formation = null;
+    unit.formationSlot = null;
+    unit.heldByFormation = false;
+  }
+
+  /**
+   * The destination slot of every unit in a formation centred on (x, z),
+   * oriented from the group's centroid towards that centre. Melee units take
+   * the front slots, ranged units the back ones.
+   */
+  formationSlotsFor(units: readonly Unit[], x: number, z: number, kind: FormationKind): Map<Unit, { x: number; z: number }> {
+    const eligible = units.filter((u) => u.alive && u.hp > 0 && u.garrisonedIn === null);
+    const slots = new Map<Unit, { x: number; z: number }>();
+    if (eligible.length === 0) return slots;
+    const cx = eligible.reduce((sum, u) => sum + u.x, 0) / eligible.length;
+    const cz = eligible.reduce((sum, u) => sum + u.z, 0) / eligible.length;
+    const dx = x - cx;
+    const dz = z - cz;
+    const heading = Math.hypot(dx, dz) > 0.01 ? Math.atan2(dx, dz) : (eligible[0]!.heading ?? 0);
+    const forwardX = Math.sin(heading);
+    const forwardZ = Math.cos(heading);
+    const rightX = forwardZ;
+    const rightZ = -forwardX;
+    const ordered = [...eligible].sort((a, b) => formationPriority(a) - formationPriority(b) || a.id - b.id);
+    const offsets = formationLocalOffsets(ordered.length, kind);
+    ordered.forEach((unit, i) => {
+      const local = offsets[i]!;
+      slots.set(unit, {
+        x: x + rightX * local.right + forwardX * local.forward,
+        z: z + rightZ * local.right + forwardZ * local.forward,
+      });
+    });
+    return slots;
+  }
+
+  /** Sends one unit to a point without touching its formation or trade state. */
+  private sendToPoint(unit: Unit, x: number, z: number): boolean {
+    const path = this.findPathFor(unit, unit.x, unit.z, x, z) ?? this.pathTowards(unit, x, z);
+    if (!path || path.length < 2) return false;
+    unit.path = path;
+    unit.pathIndex = 1;
+    unit.state = "move";
+    unit.gatherTarget = null;
+    unit.buildTarget = null;
+    unit.worshipTarget = null;
+    return true;
+  }
+
+  /**
+   * Orders units to walk to a point on the ground. Every unit gets its own
+   * path, fanned out around the destination so the group does not stack up.
+   * With a formation, each unit walks to its formation slot instead and
+   * holds that shape while fighting (see tickCombat).
+   */
+  moveOrder(units: readonly Unit[], x: number, z: number, formation?: FormationKind): number {
+    this.actionLog?.push({
+      tick: this.tickCount,
+      op: "move",
+      args: formation ? [units.map((u) => u.id), x, z, formation] : [units.map((u) => u.id), x, z],
+    });
+    const slots = formation ? this.formationSlotsFor(units, x, z, formation) : null;
     let ordered = 0;
     let index = 0;
     for (const unit of units) {
       if (unit.hp <= 0 || !unit.alive || unit.garrisonedIn !== null) continue;
-      const offset = formationOffset(index++);
-      const targetX = x + offset.dx;
-      const targetZ = z + offset.dz;
+      const slot = slots?.get(unit) ?? null;
+      const offset = slot ? null : formationOffset(index++);
+      const targetX = slot ? slot.x : x + offset!.dx;
+      const targetZ = slot ? slot.z : z + offset!.dz;
       // When the exact point is unreachable (across water), walk as close as possible.
       const path = this.findPathFor(unit, unit.x, unit.z, targetX, targetZ) ?? this.pathTowards(unit, targetX, targetZ);
       if (!path || path.length < 2) continue;
@@ -549,9 +854,244 @@ export class World {
       unit.state = "move";
       unit.gatherTarget = null;
       unit.buildTarget = null;
+      unit.worshipTarget = null;
+      this.clearTradeOrder(unit);
+      if (slot && formation) {
+        unit.formation = formation;
+        unit.formationSlot = { x: targetX, z: targetZ };
+        unit.heldByFormation = false;
+      } else {
+        this.clearFormation(unit);
+      }
       ordered++;
     }
     return ordered;
+  }
+
+  /** Orders workers to worship at a Temple (Greek favour comes from prayer). */
+  worshipOrder(units: readonly Unit[], building: Building): number {
+    this.actionLog?.push({ tick: this.tickCount, op: "worship", args: [units.map((u) => u.id), building.id] });
+    let ordered = 0;
+    for (const unit of units) {
+      if (!unit.alive || unit.hp <= 0 || unit.def.role !== "worker" || unit.garrisonedIn !== null) continue;
+      if (unit.owner !== building.owner || !building.alive || !building.complete) continue;
+      if (this.isCaravan(unit)) continue;
+      unit.state = "worship";
+      unit.worshipTarget = building;
+      unit.gatherTarget = null;
+      unit.buildTarget = null;
+      unit.attackTarget = null;
+      unit.attackMoveTo = null;
+      this.clearTradeOrder(unit);
+      this.clearFormation(unit);
+      this.sendToBuilding(unit, building);
+      ordered++;
+    }
+    return ordered;
+  }
+
+  /** True when this building is a market where resources can be exchanged. */
+  isMarket(building: Building): boolean {
+    return building.def.id.endsWith("-market");
+  }
+
+  /** True when this unit earns gold by shuttling between markets. */
+  isCaravan(unit: Unit): boolean {
+    return unit.def.id.endsWith("-caravan");
+  }
+
+  /** Clears a unit's trade route (any new order supersedes it). */
+  clearTradeOrder(unit: Unit): void {
+    unit.tradeFrom = null;
+    unit.tradeTo = null;
+    unit.tradePhase = "toDestination";
+    unit.tradeTimer = 0;
+  }
+
+  /** Finished markets this owner (or an ally) can trade through, nearest first. */
+  private marketsFor(unit: Unit, excludeId = -1): Building[] {
+    return this.buildings
+      .filter(
+        (b) =>
+          b.alive &&
+          b.complete &&
+          b.id !== excludeId &&
+          this.isMarket(b) &&
+          this.alliedOwners(unit.owner, b.owner),
+      )
+      .sort((a, b) => Math.hypot(a.x - unit.x, a.z - unit.z) - Math.hypot(b.x - unit.x, b.z - unit.z));
+  }
+
+  /** Gold a completed trip between these markets pays this caravan's owner. */
+  tradeIncomeBetween(from: Building, to: Building): number {
+    const distance = Math.hypot(from.x - to.x, from.z - to.z);
+    return caravanIncome(distance);
+  }
+
+  /** Starts one caravan on a route between two markets. Returns false if no route exists. */
+  private startTradeRoute(unit: Unit, origin: Building, destination: Building): boolean {
+    if (origin === destination || !origin.alive || !destination.alive || !origin.complete || !destination.complete) return false;
+    if (!this.isMarket(origin) || !this.isMarket(destination)) return false;
+    unit.tradeFrom = origin;
+    unit.tradeTo = destination;
+    unit.tradePhase = "toDestination";
+    unit.tradeTimer = 0;
+    unit.state = "trade";
+    unit.gatherTarget = null;
+    unit.buildTarget = null;
+    unit.worshipTarget = null;
+    unit.attackTarget = null;
+    unit.attackMoveTo = null;
+    this.clearFormation(unit);
+    this.sendToBuilding(unit, destination);
+    return true;
+  }
+
+  /**
+   * Orders caravans onto trade routes. Each caravan picks its nearest own
+   * market as the origin; the destination is the given allied market, or the
+   * farthest allied market from that origin (longer routes pay more gold).
+   */
+  tradeOrder(units: readonly Unit[], destination?: Building): number {
+    this.actionLog?.push({
+      tick: this.tickCount,
+      op: "trade",
+      args: [units.map((u) => u.id), destination ? destination.id : null],
+    });
+    let ordered = 0;
+    for (const unit of units) {
+      if (!unit.alive || unit.hp <= 0 || !this.isCaravan(unit) || unit.garrisonedIn !== null) continue;
+      const origins = this.marketsFor(unit).filter((b) => b.owner === unit.owner);
+      if (origins.length === 0) continue;
+      const origin = origins[0]!;
+      let dest: Building | null = null;
+      if (destination && destination.alive && destination.complete && destination.id !== origin.id && this.alliedOwners(unit.owner, destination.owner)) {
+        dest = destination;
+      } else {
+        const candidates = this.marketsFor(unit, origin.id);
+        let bestDistance = -1;
+        for (const market of candidates) {
+          const distance = Math.hypot(market.x - origin.x, market.z - origin.z);
+          if (distance > bestDistance) {
+            bestDistance = distance;
+            dest = market;
+          }
+        }
+      }
+      if (!dest) continue;
+      if (this.startTradeRoute(unit, origin, dest)) ordered++;
+    }
+    return ordered;
+  }
+
+  /** A just-trained caravan with a route available starts earning at once. */
+  private autoStartTrade(unit: Unit, from: Building): void {
+    if (!this.isCaravan(unit) || !this.isMarket(from)) return;
+    const candidates = this.marketsFor(unit, from.id);
+    let dest: Building | null = null;
+    let bestDistance = -1;
+    for (const market of candidates) {
+      const distance = Math.hypot(market.x - from.x, market.z - from.z);
+      if (distance > bestDistance) {
+        bestDistance = distance;
+        dest = market;
+      }
+    }
+    if (dest) this.startTradeRoute(unit, from, dest);
+  }
+
+  /** What an exchange at the current rates would pay/cost, or null if invalid. */
+  marketQuote(from: MarketResource, to: MarketResource, amount: number): { cost: number; received: number } | null {
+    if (from === to || amount <= 0 || !Number.isFinite(amount)) return null;
+    if (to === "gold") {
+      const received = Math.floor(amount * this.marketRates[from]);
+      return received > 0 ? { cost: amount, received } : null;
+    }
+    if (from === "gold") {
+      const cost = Math.ceil(amount / this.marketRates[to]);
+      return { cost, received: amount };
+    }
+    const gold = amount * this.marketRates[from];
+    const received = Math.floor(gold / this.marketRates[to]);
+    return received > 0 ? { cost: amount, received } : null;
+  }
+
+  /**
+   * Exchanges resources at a completed market the player owns. Selling or
+   * buying pushes that resource's rate down/up, so the market remembers.
+   * Returns the amount received, or 0 when the trade cannot be made.
+   */
+  exchangeAtMarket(market: Building, from: MarketResource, to: MarketResource, amount: number): number {
+    this.actionLog?.push({ tick: this.tickCount, op: "market", args: [market.id, from, to, amount] });
+    if (!market.alive || !market.complete || !this.isMarket(market)) return 0;
+    const player = this.players[market.owner];
+    if (!player) return 0;
+    const quote = this.marketQuote(from, to, amount);
+    if (!quote || player.resources[from] < quote.cost) return 0;
+    player.spend({ [from]: quote.cost } as Partial<Resources>);
+    player.add(to, quote.received);
+    const step = MARKET_RATE_STEP * Math.max(0.1, amount / 100);
+    const moveRate = (resource: MarketResource, delta: number): void => {
+      if (resource === "gold") return;
+      this.marketRates[resource] = Math.max(MARKET_MIN_RATE, Math.min(MARKET_MAX_RATE, this.marketRates[resource] + delta));
+    };
+    // The resource given up gluts the market; the one bought grows scarce.
+    if (from !== "gold") moveRate(from, -step);
+    if (to !== "gold") moveRate(to, step);
+    return quote.received;
+  }
+
+  /** One tick of a caravan's route: travel, load, return, unload for gold. */
+  private tickTrade(unit: Unit, dt: number): void {
+    const origin = unit.tradeFrom;
+    const destination = unit.tradeTo;
+    if (!origin || !destination || !origin.alive || !destination.alive || !origin.complete || !destination.complete) {
+      this.clearTradeOrder(unit);
+      unit.state = "idle";
+      unit.path = null;
+      return;
+    }
+    if (unit.tradePhase === "atDestination" || unit.tradePhase === "atOrigin") {
+      unit.tradeTimer -= dt;
+      if (unit.tradeTimer > 0) return;
+      unit.path = null;
+      if (unit.tradePhase === "atDestination") {
+        unit.tradePhase = "toOrigin";
+        this.sendToBuilding(unit, origin);
+      } else {
+        unit.tradePhase = "toDestination";
+        this.sendToBuilding(unit, destination);
+      }
+      return;
+    }
+    const target = unit.tradePhase === "toDestination" ? destination : origin;
+    const distance = Math.hypot(target.x - unit.x, target.z - unit.z);
+    if (distance <= target.def.radius + 2.6) {
+      unit.path = null;
+      unit.pathIndex = 0;
+      unit.tradeTimer = TRADE_STOP_SECONDS;
+      if (unit.tradePhase === "toDestination") {
+        unit.tradePhase = "atDestination";
+      } else {
+        unit.tradePhase = "atOrigin";
+        let income = this.tradeIncomeBetween(origin, destination);
+        if (income > 0 && unit.owner >= 0) {
+          income = Math.round(income * this.technologyEffect(unit.owner).caravanIncome);
+          const toll = destination.owner !== unit.owner ? Math.floor(income * 0.25) : 0;
+          this.player(unit.owner).add("gold", income - toll);
+          if (toll > 0 && destination.owner >= 0) this.player(destination.owner).add("gold", toll);
+          this.powerEvents.push({ kind: "trade", x: origin.x, z: origin.z, radius: origin.def.radius });
+        }
+      }
+      return;
+    }
+    // Still travelling (or the way was lost): walk to the market again, and
+    // give up the route rather than stand forever when no way through exists.
+    this.sendToBuilding(unit, target);
+    if (!unit.moving) {
+      this.clearTradeOrder(unit);
+      unit.state = "idle";
+    }
   }
 
   /** Orders worker units to gather from a prop, building (farm) or animal. */
@@ -562,6 +1102,7 @@ export class World {
     let ordered = 0;
     for (const unit of units) {
       if (unit.hp <= 0 || !unit.alive || unit.def.role === "animal" || unit.garrisonedIn !== null) continue;
+      if (this.isCaravan(unit)) continue;
       // Only ships gather from the sea (fish); only land workers from land sources.
       if (target.kind === "prop" && target.prop.kind === "fish" && unit.def.role !== "ship") continue;
       if (target.kind === "prop" && target.prop.kind !== "fish" && unit.def.role === "ship") continue;
@@ -580,6 +1121,8 @@ export class World {
       unit.dropOff = dropOff;
       unit.state = "gather";
       unit.buildTarget = null;
+      this.clearTradeOrder(unit);
+      this.clearFormation(unit);
       this.sendToGatherSource(unit);
       ordered++;
     }
@@ -602,6 +1145,7 @@ export class World {
     let ordered = 0;
     for (const unit of units) {
       if (!unit.alive || unit.hp <= 0 || unit.def.role !== "worker" || unit.garrisonedIn !== null) continue;
+      if (this.isCaravan(unit)) continue;
       const candidates: { target: GatherTarget; distance: number }[] = [];
       for (const prop of this.props) {
         if (prop.resource !== resource || prop.amount <= 0 || prop.kind === "fish") continue;
@@ -636,12 +1180,15 @@ export class World {
     let ordered = 0;
     for (const unit of units) {
       if (unit.hp <= 0 || !unit.alive || unit.def.role === "animal" || unit.def.role === "ship" || unit.garrisonedIn !== null) continue;
+      if (this.isCaravan(unit)) continue;
       // A worker only builds for its own player: an enemy site must never
       // become a build target, however the order was reached.
       if (building.owner !== unit.owner) continue;
       unit.buildTarget = building;
       unit.gatherTarget = null;
       unit.state = "build";
+      this.clearTradeOrder(unit);
+      this.clearFormation(unit);
       this.sendToBuilding(unit, building);
       ordered++;
     }
@@ -677,6 +1224,8 @@ export class World {
       unit.gatherTarget = null;
       unit.buildTarget = null;
       unit.attackTarget = null;
+      this.clearTradeOrder(unit);
+      this.clearFormation(unit);
       taken++;
     }
     return taken;
@@ -767,9 +1316,38 @@ export class World {
    * there again — which left a player whose town was razed with no way to
    * rebuild one and a match that could not end.
    */
+  /** Gifts that arrive when a god's favoured building first stands. */
+  private onBuildingCompleted(building: Building): void {
+    if (building.owner < 0) return;
+    const god = this.majorGodOf(building.owner);
+    const countComplete = (suffix: string): number =>
+      this.buildings.filter((b) => b.alive && b.complete && b.owner === building.owner && b.def.id.endsWith(suffix)).length;
+    // Poseidon: the first Dock comes with a free Hippocampus.
+    if (god === "poseidon" && building.def.id.endsWith("-dock") && countComplete("-dock") === 1) {
+      this.spawn("hippocampus", building.owner, building.x + building.def.radius + 3, building.z);
+    }
+    // Odin: the first Temple brings his two Ravens.
+    if (god === "odin" && building.def.id.endsWith("-temple") && countComplete("-temple") === 1) {
+      for (let i = 0; i < 2; i++) {
+        this.spawn("raven", building.owner, building.x + (i === 0 ? -3 : 3), building.z - 3);
+      }
+    }
+  }
+
   private onBuildingLost(building: Building): void {
     building.alive = false;
+    building.ritualCharging = false;
+    building.ritualRemaining = 0;
+    building.ritualTotal = 0;
+    this.triggerLosses.set(building.owner, (this.triggerLosses.get(building.owner) ?? 0) + 1);
+    this.triggerLosses.set(-1, (this.triggerLosses.get(-1) ?? 0) + 1);
     this.grid.unblockCircle(building.x, building.z, building.def.radius + 0.5);
+    // Poseidon: militia rise from his fallen buildings.
+    if (building.owner >= 0 && this.majorGodOf(building.owner) === "poseidon") {
+      for (let i = 0; i < 2; i++) {
+        this.spawn("greek-militia", building.owner, building.x + (i === 0 ? -2 : 2), building.z + 2);
+      }
+    }
     if (!building.def.roles.includes("settlement")) return;
     const spot = this.settlements.find(
       (s) => Math.hypot(s.x - building.x, s.z - building.z) < building.def.radius + 4,
@@ -787,8 +1365,11 @@ export class World {
     // sinking into the hill on the other.
     if (!building.def.needsShore) this.flattenPad(building);
     this.buildings.push(building);
-    // The building's footprint blocks walking.
-    this.grid.blockCircle(x, z, building.def.radius * 0.85);
+    if (building.def.gate) this.gates.push(building);
+    // The building's footprint blocks walking. Gates are the exception: their
+    // cells stay globally free and the per-player gate predicate above bars
+    // enemies only, so the owner can walk through the opening.
+    if (!building.def.gate) this.grid.blockCircle(x, z, building.def.radius * 0.85);
     // Claim the settlement spot.
     if (building.def.roles.includes("settlement")) {
       const spot = this.settlements.find((s) => Math.hypot(s.x - x, s.z - z) < building.def.radius + 4);
@@ -870,7 +1451,13 @@ export class World {
     const main = this.grid.mainLand;
     let px = x;
     let pz = z;
-    if (main && !this.isPlayableSpot(x, z)) {
+    // Only override the requested spot when a town genuinely cannot stand
+    // there (blocked ground, or a sandbar too small to build on). Snapping
+    // every non-mainland spot to the main landmass collapsed sea-map starts
+    // onto the same shore, however far apart the assignment chose them.
+    const blocked = this.grid.isBlockedWorld(x, z);
+    const tooSmall = !blocked && this.grid.componentSizeAt(x, z, 25) < 25;
+    if (main && (blocked || tooSmall)) {
       const anchor = this.grid.cellCentre(main.cx, main.cz);
       const cell = this.grid.nearestConnected(x, z, anchor.x, anchor.z);
       if (cell) {
@@ -905,7 +1492,7 @@ export class World {
     const def = unitDef(unitId);
     const cost = def.cost ?? { food: 50 };
     // Lightning mode: units cost 70% and train 40% faster.
-    const scaledCost = player.lightning
+    let scaledCost = player.lightning
       ? {
           food: cost.food !== undefined ? Math.ceil(cost.food * 0.7) : undefined,
           wood: cost.wood !== undefined ? Math.ceil(cost.wood * 0.7) : undefined,
@@ -913,10 +1500,21 @@ export class World {
           favor: cost.favor !== undefined ? Math.ceil(cost.favor * 0.7) : undefined,
         }
       : cost;
+    // Loki's heroes train cheaper.
+    if (def.role === "hero") {
+      const heroMultiplier = majorGodBonus(player.majorGod).heroCostMultiplier ?? 1;
+      if (heroMultiplier !== 1) scaledCost = this.scaledCostFor(scaledCost, heroMultiplier);
+    }
+    // Discounted Tributes and god blessings make every unit cheaper to raise.
+    const unitCostMultiplier = this.technologyEffect(building.owner).unitCost;
+    if (unitCostMultiplier !== 1) scaledCost = this.scaledCostFor(scaledCost, unitCostMultiplier);
     if (def.minAge && AGES.indexOf(player.age) < AGES.indexOf(def.minAge)) return false;
     // A myth unit belongs to a minor god: without that god it cannot be trained.
-    const mythGod = godOfMythUnit(unitId);
+    // The Titan is the exception: every Atlantean major god may raise one.
+    const mythGod = unitId === "titan" ? null : godOfMythUnit(unitId);
     if (mythGod && !player.minorGods.includes(mythGod.id)) return false;
+    // One Titan ritual at a time per gate.
+    if (unitId === "titan" && building.ritualCharging) return false;
     if (!player.canAfford(scaledCost)) return false;
     // Queued units have been paid for and will take population when they come
     // out, so they count against the cap here: otherwise a queue of villagers
@@ -924,10 +1522,26 @@ export class World {
     if (this.popUsed(building.owner) + this.queuedPop(building.owner) >= this.popCap(building.owner)) return false;
     player.spend(scaledCost);
     const baseTime = def.trainTime ?? 10;
-    const quicker = this.technologyEffect(building.owner).trainSpeed;
-    const time = player.instant ? 0.01 : player.lightning ? (baseTime * 0.6) / quicker : baseTime / quicker;
+    const quicker = this.technologyEffect(building.owner).trainSpeed * this.ownerRelicMultipliers(building.owner).trainSpeed;
+    let time = player.instant ? 0.01 : player.lightning ? (baseTime * 0.6) / quicker : baseTime / quicker;
+    // The Titan Gate does not queue a Titan like a barracks queues a soldier:
+    // the gate itself charges, and the Titan walks out when it is full.
+    if (unitId === "titan" && building.def.id.endsWith("-titan-gate")) {
+      if (player.majorGod === "oranos" && !player.instant) time /= 1.6;
+      building.ritualCharging = true;
+      building.ritualRemaining = time;
+      building.ritualTotal = time;
+      this.powerEvents.push({ kind: "titan-ritual", x: building.x, z: building.z, radius: building.def.radius });
+      return true;
+    }
     building.trainQueue.push({ unitId, remaining: time, total: time });
     return true;
+  }
+
+  /** Begins the Titan Gate ritual: the gate charges, then the Titan emerges. */
+  beginTitanRitual(building: Building): boolean {
+    if (!building.def.id.endsWith("-titan-gate")) return false;
+    return this.train(building, "titan");
   }
 
   /**
@@ -943,11 +1557,16 @@ export class World {
     const player = this.player(building.owner);
     if (player.technologies.includes(techId)) return false;
     if (AGES.indexOf(player.age) < AGES.indexOf(tech.age)) return false;
+    // Culture and minor-god blessings belong to their own pantheon path.
+    if (tech.culture && player.culture !== tech.culture) return false;
+    if (tech.minorGod && !player.minorGods.includes(tech.minorGod)) return false;
     // The armory and economy lines run in order: no iron before bronze.
     if (tech.requires?.some((required) => !player.technologies.includes(required))) return false;
     if (building.researchQueue.some((item) => item.techId === techId)) return false;
-    if (!player.canAfford(tech.cost)) return false;
-    player.spend(tech.cost);
+    // Isis' technologies cost less.
+    const cost = this.scaledCostFor(tech.cost, majorGodBonus(player.majorGod).technologyCostMultiplier ?? 1);
+    if (!player.canAfford(cost)) return false;
+    player.spend(cost);
     const time = player.instant ? 0.01 : tech.time;
     building.researchQueue.push({ techId, remaining: time, total: time });
     return true;
@@ -956,6 +1575,47 @@ export class World {
   /** True when the player already has that technology. */
   hasTechnology(owner: number, techId: string): boolean {
     return this.player(owner).technologies.includes(techId);
+  }
+
+  /**
+   * What a building costs this owner after major-god discounts (Oranos
+   * builds cheaper; Set's military buildings cheaper still). Single source
+   * for the panel, the AI and placement checks alike.
+   */
+  buildingCostFor(defId: string, owner: number): Partial<Resources> {
+    const def = buildingDef(defId);
+    const scale = (value: number | undefined, multiplier: number): number | undefined =>
+      value === undefined ? undefined : Math.ceil(value * multiplier);
+    let multiplier = 1;
+    if (owner >= 0) {
+      const bonus = this.majorBonusOf(owner);
+      multiplier *= bonus.buildingCostMultiplier ?? 1;
+      if (def.roles.includes("military")) multiplier *= bonus.militaryBuildingCostMultiplier ?? 1;
+    }
+    return {
+      food: scale(def.cost.food, multiplier),
+      wood: scale(def.cost.wood, multiplier),
+      gold: scale(def.cost.gold, multiplier),
+      favor: scale(def.cost.favor, multiplier),
+    };
+  }
+
+  /** Scales a cost dict by a multiplier, rounding each resource up. */
+  private scaledCostFor(cost: Partial<Resources>, multiplier: number): Partial<Resources> {
+    const scale = (value: number | undefined): number | undefined =>
+      value === undefined ? undefined : Math.ceil(value * multiplier);
+    return { food: scale(cost.food), wood: scale(cost.wood), gold: scale(cost.gold), favor: scale(cost.favor) };
+  }
+
+  /** Major-god bonuses for an owner, or none when that player does not exist. */
+  private majorBonusOf(owner: number): MajorGodBonus {
+    const player = this.players[owner];
+    return player ? majorGodBonus(player.majorGod) : {};
+  }
+
+  /** The major god id of an owner, or undefined when there is no such player. */
+  private majorGodOf(owner: number): string | undefined {
+    return this.players[owner]?.majorGod;
   }
 
   /** The combined effect of everything a player has researched. */
@@ -969,6 +1629,65 @@ export class World {
     return total;
   }
 
+  /** Per-class technology multipliers/bonuses for one owner. */
+  private classAttackFor(owner: number, unitClass: UnitClass): number {
+    if (owner < 0) return 1;
+    const e = this.technologyEffect(owner);
+    switch (unitClass) {
+      case "infantry": return e.infantryAttack;
+      case "archer": return e.archerAttack;
+      case "cavalry": return e.cavalryAttack;
+      case "hero": return e.heroAttack;
+      case "myth": return e.mythAttack;
+      case "siege": return e.siegeAttack;
+      case "ship": return e.shipAttack;
+      default: return 1;
+    }
+  }
+
+  private classArmorFor(owner: number, unitClass: UnitClass): number {
+    if (owner < 0) return 0;
+    const e = this.technologyEffect(owner);
+    switch (unitClass) {
+      case "infantry": return e.infantryArmor;
+      case "archer": return e.archerArmor;
+      case "cavalry": return e.cavalryArmor;
+      case "hero": return e.heroArmor;
+      case "myth": return e.mythArmor;
+      case "siege": return e.siegeArmor;
+      case "ship": return e.shipArmor;
+      default: return 0;
+    }
+  }
+
+  private classHitPointsFor(owner: number, unitClass: UnitClass): number {
+    if (owner < 0) return 1;
+    const e = this.technologyEffect(owner);
+    switch (unitClass) {
+      case "infantry": return e.infantryHitPoints;
+      case "archer": return e.archerHitPoints;
+      case "cavalry": return e.cavalryHitPoints;
+      case "hero": return e.heroHitPoints;
+      case "myth": return e.mythHitPoints;
+      case "siege": return e.siegeHitPoints;
+      case "ship": return e.shipHitPoints;
+      default: return 1;
+    }
+  }
+
+  private classSpeedFor(owner: number, unitClass: UnitClass): number {
+    if (owner < 0) return 1;
+    const e = this.technologyEffect(owner);
+    switch (unitClass) {
+      case "infantry": return e.infantrySpeed;
+      case "cavalry": return e.cavalrySpeed;
+      case "hero": return e.heroSpeed;
+      case "myth": return e.mythSpeed;
+      case "ship": return e.shipSpeed;
+      default: return 1;
+    }
+  }
+
   /** How fast this worker fills its load: technologies on top of the base rate. */
   private gatherRate(unit: Unit): number {
     const effect = this.technologyEffect(unit.owner);
@@ -980,7 +1699,18 @@ export class World {
           : unit.gatherResource === "gold"
             ? effect.gatherGold
             : 1;
-    return effect.gather * byResource;
+    let rate = effect.gather * byResource * (unit.owner >= 0 ? this.ownerRelicMultipliers(unit.owner).gather : 1);
+    // Ra's farmers till faster; Odin's hunters bring back more meat.
+    if (unit.owner >= 0 && unit.gatherResource === "food") {
+      const bonus = this.majorBonusOf(unit.owner);
+      const target = unit.gatherTarget;
+      if (target?.kind === "building" && target.building.def.id.endsWith("-farm")) {
+        rate *= bonus.farmGatherMultiplier ?? 1;
+      } else if (target?.kind === "animal" && target.unit.def.wild) {
+        rate *= bonus.huntGatherMultiplier ?? 1;
+      }
+    }
+    return rate;
   }
 
   /** How much a worker of this player carries per trip. */
@@ -1020,15 +1750,19 @@ export class World {
    * anything they meet on the way, instead of walking past it with an empty
    * stare. This is the order AoM players reach for constantly.
    */
-  attackMoveOrder(units: readonly Unit[], x: number, z: number): number {
-    this.actionLog?.push({ tick: this.tickCount, op: "attackMove", args: [units.map((u) => u.id), x, z] });
+  attackMoveOrder(units: readonly Unit[], x: number, z: number, formation?: FormationKind): number {
+    this.actionLog?.push({
+      tick: this.tickCount,
+      op: "attackMove",
+      args: formation ? [units.map((u) => u.id), x, z, formation] : [units.map((u) => u.id), x, z],
+    });
     const reachable = units.filter((u) => u.alive && u.hp > 0 && u.def.attack && u.garrisonedIn === null);
     if (reachable.length === 0) return 0;
     for (const unit of reachable) {
       unit.attackMoveTo = { x, z };
       unit.stance = unit.stance === "noAttack" ? "aggressive" : unit.stance;
     }
-    this.moveOrder(reachable, x, z);
+    this.moveOrder(reachable, x, z, formation);
     return reachable.length;
   }
 
@@ -1048,6 +1782,8 @@ export class World {
       unit.chaseCooldown = 0;
       unit.gatherTarget = null;
       unit.buildTarget = null;
+      this.clearTradeOrder(unit);
+      this.clearFormation(unit);
       ordered++;
     }
     return ordered;
@@ -1072,16 +1808,54 @@ export class World {
     const triangle = 1;
     let armor = target instanceof Unit ? target.def.armor?.[attack.type] ?? 0 : target.def.armor?.[attack.type] ?? 0;
     // Bronze Armor and other technologies harden the owner's units.
-    if (target instanceof Unit && target.owner >= 0) armor += this.technologyEffect(target.owner).unitArmor;
+    if (target instanceof Unit && target.owner >= 0) {
+      armor += this.technologyEffect(target.owner).unitArmor + this.classArmorFor(target.owner, targetClass);
+    }
     // The Bronze power hardens the owner's units.
     if (target instanceof Unit && target.owner === this.bronzeOwner && this.tickCount < this.bronzeUntil) armor += 8;
+    // A carried relic hardens its carrier.
+    if (target instanceof Unit) armor += this.relicEffectOf(target)?.armorBonus ?? 0;
     // Eclipse strengthens the eclipse owner's myth units (+50% damage).
     let damage = attack.damage * counter * triangle;
     if (attackerClass === "myth" && attackerOwner === this.eclipseOwner && this.tickCount < this.eclipseUntil) damage *= 1.5;
     // Bronze Weapons and the like make the owner's units hit harder.
-    if (attackerOwner >= 0) damage *= this.technologyEffect(attackerOwner).unitAttack;
+    if (attackerOwner >= 0) {
+      const tech = this.technologyEffect(attackerOwner);
+      damage *= tech.unitAttack * this.classAttackFor(attackerOwner, attackerClass);
+      if (target instanceof Building) damage *= tech.versusBuilding;
+    }
+    // A turtle formation turns its shields to ranged fire (but moves slower).
+    if (target instanceof Unit && target.formation === "turtle" && attack.ranged) damage *= 0.65;
+    // The attacker's carried relic lends its edge (and bites myth units deeper).
+    if (attacker instanceof Unit) {
+      const relic = this.relicEffectOf(attacker);
+      if (relic) {
+        damage *= relic.attackMultiplier ?? 1;
+        if (targetClass === "myth") damage *= relic.mythAttackMultiplier ?? 1;
+      }
+    }
+    // Major-god bonuses: Zeus infantry wrecks buildings, Hades' myth units
+    // are tougher, Kronos' buildings shrug off blows.
+    if (attackerOwner >= 0 && attackerClass === "infantry" && targetClass === "building") {
+      damage *= this.majorBonusOf(attackerOwner).infantryVsBuildingsMultiplier ?? 1;
+    }
+    if (target instanceof Unit && target.owner >= 0) {
+      const targetBonus = this.majorBonusOf(target.owner);
+      if (target.def.unitClass === "myth") damage *= targetBonus.mythDamageTakenMultiplier ?? 1;
+      if (targetClass === "building") damage *= targetBonus.buildingDamageTakenMultiplier ?? 1;
+    }
+    if (target instanceof Building) {
+      damage *= this.majorBonusOf(target.owner).buildingDamageTakenMultiplier ?? 1;
+    }
     damage = Math.max(1, Math.round(damage - armor));
     target.hp -= damage;
+    // Norse favour is earned by fighting: dealing and taking damage alike.
+    if (attackerOwner >= 0 && this.players[attackerOwner]?.culture === "norse") {
+      this.addFavor(attackerOwner, damage * 0.03);
+    }
+    if (target instanceof Unit && target.owner >= 0 && this.players[target.owner]?.culture === "norse") {
+      this.addFavor(target.owner, damage * 0.015);
+    }
     this.lastCombatTick = this.tickCount;
     this.damageEvents++;
     // Record where the blow landed so the picture can show a spark, an arrow
@@ -1105,12 +1879,25 @@ export class World {
     if (target.hp <= 0) {
       target.hp = 0;
       if (target instanceof Unit) {
+        this.dropRelic(target);
         target.alive = false;
         target.state = "idle";
         target.path = null;
         // A corpse keeps neither a stun nor a stone skin.
         target.heldUntil = 0;
         target.petrified = false;
+        this.triggerKills.set(target.def.id, (this.triggerKills.get(target.def.id) ?? 0) + 1);
+        this.triggerKills.set(`owner:${target.owner}`, (this.triggerKills.get(`owner:${target.owner}`) ?? 0) + 1);
+        this.triggerKills.set("any", (this.triggerKills.get("any") ?? 0) + 1);
+        // Hades: his fallen soldiers may return as Shades. Deterministic
+        // pseudo-roll (tick + id) so replays stay in lockstep.
+        if (target.owner >= 0) {
+          const shadeChance = this.majorBonusOf(target.owner).shadesOnDeathChance ?? 0;
+          const isSoldier = target.def.unitClass === "infantry" || target.def.unitClass === "archer" || target.def.unitClass === "cavalry";
+          if (shadeChance > 0 && isSoldier && ((this.tickCount * 31 + target.id * 17) % 100) / 100 < shadeChance) {
+            this.spawn("shade", target.owner, target.x, target.z);
+          }
+        }
       } else {
         this.onBuildingLost(target);
       }
@@ -1178,6 +1965,7 @@ export class World {
     if (target.stance === "noAttack" || !target.alive) return;
     if (target.attackTarget === attacker) return;
     if (attacker instanceof Unit && (!attacker.alive || attacker.def.wild)) return;
+    if (!this.isEnemy(target.owner, attacker.owner)) return;
     if (!this.canReach(target, attacker)) return;
     // A worker already on a gather or build order keeps working; it does not
     // drop its job to charge a soldier across the map.
@@ -1185,6 +1973,7 @@ export class World {
     target.attackTarget = attacker;
     target.state = "attack";
     target.chaseCooldown = 0;
+    target.heldByFormation = target.formation !== null;
   }
 
   /** The nearest living enemy of an owner within a radius, or null. */
@@ -1194,7 +1983,7 @@ export class World {
     let best: Unit | Building | null = null;
     let bestDistance = radius;
     for (const unit of this.units) {
-      if (!unit.alive || unit.owner === owner || unit.def.wild || unit.garrisonedIn !== null) continue;
+      if (!unit.alive || !this.isEnemy(owner, unit.owner) || unit.def.wild || unit.garrisonedIn !== null) continue;
       const distance = Math.hypot(unit.x - x, unit.z - z) - unit.radius;
       if (distance < bestDistance) {
         bestDistance = distance;
@@ -1205,7 +1994,7 @@ export class World {
     // when there is no enemy soldier, animal or ship left in sight.
     if (best === null && includeBuildings) {
       for (const building of this.buildings) {
-        if (!building.alive || building.owner === owner) continue;
+        if (!building.alive || !this.isEnemy(owner, building.owner)) continue;
         const distance = Math.hypot(building.x - x, building.z - z) - building.def.radius;
         if (distance < bestDistance) {
           bestDistance = distance;
@@ -1229,7 +2018,7 @@ export class World {
   queuedPop(owner: number): number {
     let count = 0;
     for (const building of this.buildings) {
-      if (building.owner === owner) count += building.trainQueue.length;
+      if (building.owner === owner) count += building.trainQueue.length + (building.ritualCharging ? 1 : 0);
     }
     return count;
   }
@@ -1328,6 +2117,18 @@ export class World {
         continue;
       }
       if (unit.petrified) unit.petrified = false;
+      // A caravan whose market fell stops at once, wherever it is on the road.
+      if (unit.state === "trade") {
+        const from = unit.tradeFrom;
+        const to = unit.tradeTo;
+        if (!from?.alive || !to?.alive || !from.complete || !to.complete) {
+          this.clearTradeOrder(unit);
+          unit.state = "idle";
+          unit.path = null;
+          unit.pathIndex = 0;
+          continue;
+        }
+      }
       // A unit that has reached its work target works, even when a stray
       // waypoint keeps its path alive: neighbours nudging it must not freeze a
       // builder standing beside its site.
@@ -1339,9 +2140,12 @@ export class World {
     this.tickCombat(tickSeconds);
     this.tickTowers(tickSeconds);
     this.tickTraining(tickSeconds);
+    this.tickTitanRituals(tickSeconds);
     this.tickResearch(tickSeconds);
     this.tickAnimals(tickSeconds);
     this.tickFavor(tickSeconds);
+    this.tickRegen(tickSeconds);
+    this.tickTriggers();
     this.tickAgeAdvance(tickSeconds);
     this.tickTransforms();
     this.tickRelics();
@@ -1387,14 +2191,203 @@ export class World {
     }
   }
 
-  /** Temples and monuments generate favor over time for their owner; power trickles add to it. */
-  private tickFavor(dt: number): void {
-    for (const building of this.buildings) {
-      if (!building.alive || !building.complete) continue;
-      if (building.def.id.endsWith("-temple") || building.def.id.endsWith("-monument")) {
-        this.player(building.owner).add("favor", 0.55 * dt * this.technologyEffect(building.owner).favor);
+  /** Evaluates scenario triggers and fires the ones whose condition is met. */
+  private tickTriggers(): void {
+    if (this.triggers.length === 0) return;
+    for (const trigger of this.triggers) {
+      if (trigger.once && this.firedTriggers.has(trigger.id)) continue;
+      if (!this.triggerConditionMet(trigger)) continue;
+      if (trigger.once) this.firedTriggers.add(trigger.id);
+      for (const action of trigger.actions) this.fireTriggerAction(action);
+    }
+  }
+
+  private triggerConditionMet(trigger: TriggerDef): boolean {
+    const c = trigger.condition;
+    switch (c.type) {
+      case "timer": {
+        const at = Math.max(1, Math.round(c.afterSeconds * 20));
+        return trigger.once ? this.tickCount >= at : this.tickCount > 0 && this.tickCount % at === 0;
+      }
+      case "unitKilled": {
+        const key = c.defId ?? (c.owner !== undefined ? `owner:${c.owner}` : "any");
+        return (this.triggerKills.get(key) ?? 0) >= (c.count ?? 1);
+      }
+      case "buildingDestroyed": {
+        const key = c.owner ?? -1;
+        return (this.triggerLosses.get(key) ?? 0) >= (c.count ?? 1);
+      }
+      case "unitEntersArea": {
+        if (this.tickCount % 5 !== 0) return false;
+        let inside = this.triggerAreaInside.get(trigger.id);
+        if (!inside) {
+          inside = new Set();
+          this.triggerAreaInside.set(trigger.id, inside);
+        }
+        let entered = false;
+        for (const unit of this.units) {
+          if (!unit.alive) continue;
+          if (c.owner !== undefined && unit.owner !== c.owner) continue;
+          if (c.defId !== undefined && unit.def.id !== c.defId) continue;
+          if (Math.hypot(unit.x - c.x, unit.z - c.z) <= c.radius) {
+            if (!inside.has(unit.id)) entered = true;
+            inside.add(unit.id);
+          }
+        }
+        return entered;
       }
     }
+  }
+
+  private fireTriggerAction(action: TriggerDef["actions"][number]): void {
+    switch (action.type) {
+      case "dialogue":
+        this.triggerEvents.push({ kind: "dialogue", speaker: action.speaker, text: action.text });
+        break;
+      case "chat":
+        this.triggerEvents.push({ kind: "chat", text: action.text });
+        break;
+      case "setObjective":
+        this.triggerEvents.push({ kind: "setObjective", text: action.text });
+        break;
+      case "moveCamera":
+        this.triggerEvents.push({ kind: "moveCamera", x: action.x, z: action.z });
+        break;
+      case "winPlayer":
+        this.triggerEvents.push({ kind: "win", owner: action.owner });
+        break;
+      case "losePlayer":
+        this.triggerEvents.push({ kind: "lose", owner: action.owner });
+        break;
+      case "spawnUnit":
+        this.spawn(action.defId, action.owner, action.x, action.z);
+        break;
+      case "giveResources": {
+        const player = this.players[action.owner];
+        if (!player) break;
+        if (action.food) player.add("food", action.food);
+        if (action.wood) player.add("wood", action.wood);
+        if (action.gold) player.add("gold", action.gold);
+        if (action.favor) player.add("favor", action.favor);
+        break;
+      }
+    }
+  }
+
+  /** Adds favour with the owner's technology and major-god multipliers applied. */
+  private addFavor(owner: number, amount: number): void {
+    if (amount <= 0 || owner < 0) return;
+    const player = this.players[owner];
+    if (!player) return;
+    const mult =
+      this.technologyEffect(owner).favor * (majorGodBonus(player.majorGod).favorMultiplier ?? 1) * this.ownerRelicMultipliers(owner).favor;
+    player.add("favor", amount * mult);
+  }
+
+  /** True when an empowering hero (Pharaoh, or a Ra priest) stands by this building. */
+  private isEmpowered(building: Building): boolean {
+    const owner = this.player(building.owner);
+    const priestsEmpower = majorGodBonus(owner.majorGod).priestEmpowers === true;
+    for (const unit of this.units) {
+      if (!unit.alive || unit.owner !== building.owner) continue;
+      const empowers =
+        unit.def.id === "egyptian-pharaoh" || (priestsEmpower && unit.def.id === "egyptian-priest");
+      if (empowers && Math.hypot(unit.x - building.x, unit.z - building.z) <= 7) return true;
+    }
+    return false;
+  }
+
+  /** Greek villagers worshipping at one of their own temples (per second of favour). */
+  private worshipRate(player: Player): number {
+    let rate = 0;
+    for (const unit of this.units) {
+      if (!unit.alive || unit.owner !== player.id || unit.def.role !== "worker") continue;
+      if (unit.state !== "worship" && unit.state !== "idle") continue;
+      for (const building of this.buildings) {
+        if (
+          building.alive &&
+          building.complete &&
+          building.owner === player.id &&
+          building.def.id.endsWith("-temple") &&
+          Math.hypot(unit.x - building.x, unit.z - building.z) <= building.def.radius + 3
+        ) {
+          rate += 0.3;
+          break;
+        }
+      }
+    }
+    return rate;
+  }
+
+  /** Per-player timers for the trickling major-god gifts (Loki, Set, Kronos). */
+  private godTrickleAt = new Map<number, number>();
+  private kronosGifted = new Set<number>();
+
+  /** Loki's free myth units, Set's animals, Kronos's Titan — on their own clocks. */
+  private tickGodTrickles(): void {
+    for (const player of this.players) {
+      const god = player.majorGod;
+      if (god !== "loki" && god !== "set" && god !== "kronos") continue;
+      if (god === "kronos") {
+        if (this.kronosGifted.has(player.id) || this.tickCount < 18000) continue;
+        const tc = this.townCenterOf(player.id);
+        if (!tc) continue;
+        this.kronosGifted.add(player.id);
+        this.spawn("titan", player.id, tc.x + tc.def.radius + 3, tc.z + 3);
+        continue;
+      }
+      const interval = god === "loki" ? 1800 : 1200;
+      const due = this.godTrickleAt.get(player.id) ?? this.tickCount + interval;
+      if (this.tickCount < due) {
+        if (!this.godTrickleAt.has(player.id)) this.godTrickleAt.set(player.id, due);
+        continue;
+      }
+      this.godTrickleAt.set(player.id, this.tickCount + interval);
+      if (god === "loki") {
+        const pool = player.minorGods.flatMap((id) => minorGod(id).mythUnits);
+        const tc = this.townCenterOf(player.id);
+        if (pool.length === 0 || !tc) continue;
+        const defId = pool[(this.tickCount + player.id * 7) % pool.length]!;
+        this.spawn(defId, player.id, tc.x + tc.def.radius + 3, tc.z);
+      } else {
+        // Set: the Pharaoh gathers wild animals to his side.
+        const pharaoh = this.units.find((u) => u.alive && u.owner === player.id && u.def.id === "egyptian-pharaoh");
+        if (!pharaoh) continue;
+        const ownedAnimals = this.units.filter((u) => u.alive && u.owner === player.id && u.def.role === "animal").length;
+        if (ownedAnimals >= 6) continue;
+        this.spawn("deer", player.id, pharaoh.x + 3, pharaoh.z + 2);
+      }
+    }
+  }
+
+  /**
+   * Favour follows the original's per-culture sources: Greek villagers
+   * worship at Temples, Egyptian Monuments generate (Pharaoh empowerment
+   * doubles), Norse earn favour in combat (see dealDamage), Atlanteans
+   * trickle. Power trickles add on top.
+   */
+  private tickFavor(dt: number): void {
+    for (const player of this.players) {
+      let rate = 0;
+      if (player.culture === "greek") {
+        rate = this.worshipRate(player);
+      } else if (player.culture === "egyptian") {
+        for (const building of this.buildings) {
+          if (!building.alive || !building.complete || building.owner !== player.id) continue;
+          if (building.def.id.endsWith("-monument")) {
+            rate += 0.6 * (this.isEmpowered(building) ? 2 : 1);
+          }
+        }
+      } else if (player.culture === "atlantean") {
+        const towns = this.buildings.filter(
+          (b) => b.alive && b.complete && b.owner === player.id && b.def.roles.includes("settlement"),
+        ).length;
+        rate = 0.3 + 0.15 * towns;
+      }
+      // Norse favour is earned in combat (dealDamage), not over time.
+      if (rate > 0) this.addFavor(player.id, rate * dt);
+    }
+    this.tickGodTrickles();
     // Prosperity / Dwarven Mine trickle.
     if (this.tickCount < this.favorUntil && this.favorOwner >= 0) {
       this.player(this.favorOwner).add("favor", this.favorRate * dt);
@@ -1415,6 +2408,25 @@ export class World {
             this.dealDamage({ damage: zone.damage, type: "pierce", range: 0, rate: 0 }, "myth", {}, unit);
           }
         }
+      }
+    }
+  }
+
+  /** Odin's soldiers and Gaia's myth units slowly mend in the field. */
+  private tickRegen(dt: number): void {
+    const bonusByOwner = new Map<number, MajorGodBonus>();
+    for (const unit of this.units) {
+      if (!unit.alive || unit.owner < 0 || unit.hp <= 0) continue;
+      const bonus: MajorGodBonus = bonusByOwner.get(unit.owner) ?? this.majorBonusOf(unit.owner);
+      bonusByOwner.set(unit.owner, bonus);
+      let rate = 0;
+      if (unit.def.unitClass === "myth") rate = bonus.mythRegenPerSecond ?? 0;
+      else if (unit.def.unitClass === "infantry" || unit.def.unitClass === "archer" || unit.def.unitClass === "cavalry")
+        rate = bonus.soldierRegenPerSecond ?? 0;
+      rate += this.relicEffectOf(unit)?.regenerationPerSecond ?? 0;
+      if (unit.def.unitClass === "myth") rate += this.technologyEffect(unit.owner).mythRegenPerSecond;
+      if (rate > 0 && unit.hp < unit.def.hitPoints) {
+        unit.hp = Math.min(unit.def.hitPoints, unit.hp + rate * dt);
       }
     }
   }
@@ -1443,21 +2455,79 @@ export class World {
     }
   }
 
-  /** Heroes pick up relics they walk over. */
+  /** The effect of the relic this unit carries, or null. */
+  relicEffectOf(unit: Unit): RelicEffect | null {
+    if (!unit.relicId) return null;
+    return relicDef(unit.relicId)?.effect ?? null;
+  }
+
+  /** Town-wide relic multipliers for an owner (cached per tick). */
+  ownerRelicMultipliers(owner: number): { favor: number; gather: number; trainSpeed: number } {
+    if (this.relicCacheTick !== this.tickCount) {
+      this.relicCacheTick = this.tickCount;
+      this.relicCache.clear();
+    }
+    let cached = this.relicCache.get(owner);
+    if (cached) return cached;
+    cached = { favor: 1, gather: 1, trainSpeed: 1 };
+    if (owner >= 0) {
+      for (const unit of this.units) {
+        if (!unit.alive || unit.owner !== owner || !unit.relicId) continue;
+        const effect = relicDef(unit.relicId)?.effect;
+        if (!effect) continue;
+        cached.favor *= effect.favorMultiplier ?? 1;
+        cached.gather *= effect.gatherMultiplier ?? 1;
+        cached.trainSpeed *= effect.trainSpeedMultiplier ?? 1;
+      }
+    }
+    this.relicCache.set(owner, cached);
+    return cached;
+  }
+
+  /** Heroes pick up relics they walk over; the relic's blessing starts at once. */
   private tickRelics(): void {
+    let relicIndex = 0;
+    for (const prop of this.props) {
+      // Give every relic shrine a stable identity, even in hand-made scenarios.
+      if (prop.kind === "relic") {
+        if (!prop.relicId || !relicDef(prop.relicId)) prop.relicId = relicDefAt(relicIndex).id;
+        relicIndex++;
+      }
+    }
     for (const unit of this.units) {
       if (!unit.alive || unit.def.role !== "hero" || unit.hasRelic) continue;
       for (const prop of this.props) {
         if (prop.kind !== "relic" || prop.amount <= 0) continue;
         if (Math.hypot(prop.x - unit.x, prop.z - unit.z) < 2.4) {
+          const def = relicDef(prop.relicId ?? "") ?? relicDefAt(0);
           prop.amount = 0;
           unit.hasRelic = true;
-          unit.hp = Math.min(unit.def.hitPoints + 50, unit.hp + 50);
+          unit.relicId = def.id;
+          unit.relicProp = prop;
+          const heal = def.effect.healOnPickup ?? 30;
+          unit.hp = Math.min(unit.def.hitPoints, unit.hp + heal);
           this.grid.unblockCircle(prop.x, prop.z, 1.2);
           this.powerEvents.push({ kind: "relic", x: prop.x, z: prop.z, radius: 2 });
+          break;
         }
       }
     }
+  }
+
+  /** A fallen carrier drops their relic where they fell, for the next hero. */
+  private dropRelic(unit: Unit): void {
+    if (!unit.relicId) return;
+    const prop = unit.relicProp;
+    unit.relicId = null;
+    unit.relicProp = null;
+    unit.hasRelic = false;
+    if (!prop) return;
+    (prop as { x: number }).x = unit.x;
+    (prop as { z: number }).z = unit.z;
+    prop.amount = 1;
+    if (!this.props.includes(prop)) this.props.push(prop);
+    this.grid.blockCircle(unit.x, unit.z, 1.2);
+    this.propRespawned.push(prop);
   }
 
   /** Starts an age advance at the player's Town Center, if affordable. Returns false if refused. */
@@ -1515,13 +2585,41 @@ export class World {
     const player = this.player(playerId);
     const power = godPower(powerId);
     if (!player.powers.includes(powerId) || player.usedPowers.includes(powerId)) return false;
+    // Isis: her monuments ward the ground around them against enemy powers.
+    if (power.target !== "none") {
+      for (const building of this.buildings) {
+        if (
+          building.alive &&
+          building.complete &&
+          building.owner !== playerId &&
+          building.def.id.endsWith("-monument") &&
+          this.majorGodOf(building.owner) === "isis" &&
+          Math.hypot(building.x - x, building.z - z) <= 7
+        ) {
+          return false;
+        }
+      }
+    }
     player.usedPowers.push(powerId);
     const dt = 1 / 20;
     void dt;
 
     switch (power.kind) {
       case "bolt": {
-        const unit = this.units.find((u) => u.id === targetUnitId);
+        // Aim assist: a ground click beside an enemy still strikes it, so a
+        // near-miss click does not waste the god's only lightning.
+        let unit = this.units.find((u) => u.id === targetUnitId);
+        if (!unit) {
+          let best = 5;
+          for (const candidate of this.units) {
+            if (!candidate.alive || candidate.owner === playerId || candidate.def.role === "animal") continue;
+            const d = Math.hypot(candidate.x - x, candidate.z - z);
+            if (d < best) {
+              best = d;
+              unit = candidate;
+            }
+          }
+        }
         if (unit) {
           this.dealDamage({ damage: power.amount ?? 250, type: "pierce", range: 0, rate: 0 }, "siege", {}, unit);
           this.powerEvents.push({ kind: "bolt", x: unit.x, z: unit.z, radius: 2 });
@@ -1733,6 +2831,99 @@ export class World {
         }
         break;
       }
+      case "valor": {
+        // Own soldiers in the area rise as heroes for a while (temporary
+        // def swap, restored by tickTransforms like the Curse).
+        const heroByCulture: Record<string, string> = {
+          greek: "greek-ajax",
+          egyptian: "egyptian-priest",
+          norse: "norse-hersir",
+          atlantean: "atlantean-hero",
+        };
+        const hero = allUnitDefs().find((d) => d.id === heroByCulture[player.culture]) ?? null;
+        if (hero) {
+          const radius = power.radius ?? 7;
+          for (const unit of this.units) {
+            if (!unit.alive || unit.owner !== playerId || unit.def.role !== "soldier") continue;
+            if (Math.hypot(unit.x - x, unit.z - z) > radius) continue;
+            if (unit.tempDef) continue; // already transformed (Curse): leave it be
+            unit.tempDef = unit.def;
+            unit.def = hero;
+            unit.tempDefUntil = this.tickCount + (power.amount ?? 60) * 20;
+            unit.hp = Math.min(hero.hitPoints, unit.hp + hero.hitPoints * 0.5);
+          }
+        }
+        this.powerEvents.push({ kind: "transform", x, z, radius: power.radius ?? 7 });
+        break;
+      }
+      case "traitor": {
+        const unit = this.units.find((u) => u.id === targetUnitId);
+        if (unit && unit.alive && unit.owner !== playerId) {
+          unit.owner = playerId;
+          unit.attackTarget = null;
+          unit.state = "idle";
+          unit.path = null;
+          unit.pathIndex = 0;
+          this.powerEvents.push({ kind: "transform", x: unit.x, z: unit.z, radius: 2 });
+        }
+        break;
+      }
+      case "chaos": {
+        const radius = power.radius ?? 7;
+        for (const unit of this.units) {
+          if (!unit.alive || unit.owner === playerId || unit.owner < 0) continue;
+          if (Math.hypot(unit.x - x, unit.z - z) > radius) continue;
+          unit.owner = -1;
+          unit.attackTarget = null;
+          unit.state = "idle";
+          unit.path = null;
+          unit.pathIndex = 0;
+        }
+        this.powerEvents.push({ kind: "chaos", x, z, radius });
+        break;
+      }
+      case "implode": {
+        // A vacuum that crushes everything near its centre, own units too —
+        // cast it on the enemy, not on your own army.
+        const radius = power.radius ?? 9;
+        const amount = power.amount ?? 350;
+        for (const unit of [...this.units]) {
+          if (!unit.alive) continue;
+          const d = Math.hypot(unit.x - x, unit.z - z);
+          if (d > radius) continue;
+          const damage = Math.round(amount * (1 - (d / radius) * 0.55));
+          this.dealDamage({ damage, type: "crush", range: 0, rate: 0 }, "siege", {}, unit, playerId, null);
+        }
+        for (const building of [...this.buildings]) {
+          if (!building.alive) continue;
+          const d = Math.hypot(building.x - x, building.z - z);
+          if (d > radius) continue;
+          const damage = Math.round(amount * 0.7 * (1 - (d / radius) * 0.55));
+          this.dealDamage({ damage, type: "crush", range: 0, rate: 0 }, "siege", { building: 1 }, building, playerId, null);
+        }
+        this.powerEvents.push({ kind: "implode", x, z, radius });
+        break;
+      }
+      case "tartarian": {
+        const pool = player.minorGods.flatMap((id) => minorGod(id).mythUnits);
+        const fallback = ["promethean", "automaton", "argus", "lampedes", "behemoth", "servant"];
+        const choices = pool.length > 0 ? pool : fallback;
+        const count = power.amount ?? 4;
+        for (let i = 0; i < count; i++) {
+          const defId = choices[(this.tickCount + i * 3) % choices.length]!;
+          const angle = (i / Math.max(1, count)) * Math.PI * 2;
+          this.spawn(defId, playerId, x + Math.cos(angle) * 3, z + Math.sin(angle) * 3);
+        }
+        this.powerEvents.push({ kind: "tartarian", x, z, radius: power.radius ?? 6 });
+        break;
+      }
+      case "hesperides": {
+        this.spawn("hesperides-tree", playerId, x, z);
+        this.spawn("dryad", playerId, x + 3, z + 1);
+        this.spawn("dryad", playerId, x - 3, z + 1);
+        this.powerEvents.push({ kind: "summon", x, z, radius: power.radius ?? 6 });
+        break;
+      }
     }
     return true;
   }
@@ -1767,7 +2958,10 @@ export class World {
       if (!target && unit.stance !== "noAttack" && unit.state !== "gather" && unit.state !== "build") {
         // Aggressive soldiers look as far as they can see; the other stances
         // only hit what is already at the end of their weapon.
-        const sight = unit.stance === "aggressive" ? unit.def.sight : unit.def.attack.range + 0.5;
+        const sight =
+          (unit.stance === "aggressive" ? unit.def.sight : unit.def.attack.range + 0.5) +
+          (this.relicEffectOf(unit)?.sightBonus ?? 0) +
+          (unit.owner >= 0 ? this.technologyEffect(unit.owner).sightBonus : 0);
         // Buildings count: an army standing in a razed enemy town must finish
         // it off instead of waiting to be clicked at every wall and house.
         const found = this.nearestEnemy(unit.owner, unit.x, unit.z, sight, true);
@@ -1775,16 +2969,27 @@ export class World {
           target = found;
           unit.attackTarget = found;
           unit.chaseCooldown = 0;
+          unit.heldByFormation = unit.formation !== null;
           if (unit.state !== "attack") unit.state = "attack";
         }
       }
       if (!target) {
+        unit.heldByFormation = false;
         if (unit.state === "attack" && unit.stance !== "noAttack") {
           // Nothing left to fight: go back to standing still, or carry on to
           // where the attack-move was heading.
           unit.state = "idle";
         }
-        if (unit.attackMoveTo) {
+        // A formation unit walks back to its slot after a fight, so the
+        // shape reforms instead of leaving stragglers where they fell.
+        let formationHandled = false;
+        if (unit.formation && unit.formationSlot && !unit.moving) {
+          formationHandled = true;
+          const slotDistance = Math.hypot(unit.formationSlot.x - unit.x, unit.formationSlot.z - unit.z);
+          if (slotDistance > 1.5) this.sendToPoint(unit, unit.formationSlot.x, unit.formationSlot.z);
+          else unit.attackMoveTo = null;
+        }
+        if (!formationHandled && unit.attackMoveTo) {
           const left = Math.hypot(unit.x - unit.attackMoveTo.x, unit.z - unit.attackMoveTo.z);
           if (left < 2.5) unit.attackMoveTo = null;
           else if (!unit.moving) this.moveOrder([unit], unit.attackMoveTo.x, unit.attackMoveTo.z);
@@ -1792,19 +2997,55 @@ export class World {
         continue;
       }
 
+      // A melee unit cannot strike through a barred gate: it turns on the
+      // gate itself, which is how armies open a walled town in the original.
+      if (!unit.def.attack.ranged && (((target instanceof Unit) && target.def.role !== "ship") || !(target instanceof Unit))) {
+        const blocker = this.blockingGate(unit, target);
+        if (blocker) {
+          target = blocker;
+          unit.attackTarget = blocker;
+        }
+      }
+
       const tx = target.x;
       const tz = target.z;
       const targetRadius = target instanceof Unit ? target.radius : target.def.radius;
       const distance = Math.hypot(tx - unit.x, tz - unit.z) - targetRadius;
-      const range = unit.def.attack.range;
+      // Hades' archers loose from further out.
+      const archerBonus =
+        unit.def.unitClass === "archer" && unit.owner >= 0
+          ? (this.majorBonusOf(unit.owner).archerRangeBonus ?? 0)
+          : 0;
+      const range = unit.def.attack.range + archerBonus;
       // Standing ground: hit what is in reach, never walk after it.
       const holdPosition = unit.stance === "stand";
 
+      // A formation holds its shape: it only steps out of slot for a target
+      // that has already come near, never to chase a stray across the field.
+      if (unit.formation && unit.heldByFormation && distance > range + 3) {
+        if (unit.formationSlot && !unit.moving) {
+          const slotDistance = Math.hypot(unit.formationSlot.x - unit.x, unit.formationSlot.z - unit.z);
+          if (slotDistance > 1.5) this.sendToPoint(unit, unit.formationSlot.x, unit.formationSlot.z);
+        }
+        continue;
+      }
+
       if (distance > range && !holdPosition) {
-        // Chase the target, re-pathing now and then.
+        // Chase the target, re-pathing only when the way there has actually
+        // changed. The aim point is the near edge of the target (its stand-off
+        // ring), not its centre: pathing into a building's footprint funnels
+        // every attacker onto one snapped cell and replaces the path every
+        // half-second, which reads as shoving and spinning at the gates.
+        const centreDistance = Math.hypot(tx - unit.x, tz - unit.z);
+        const standOff = targetRadius + 0.9;
+        const aimX = centreDistance > standOff ? tx + ((unit.x - tx) / centreDistance) * standOff : tx;
+        const aimZ = centreDistance > standOff ? tz + ((unit.z - tz) / centreDistance) * standOff : tz;
         unit.chaseCooldown -= dt;
-        if (!unit.moving || unit.chaseCooldown <= 0) {
-          const path = this.pathTowards(unit, tx, tz);
+        const pathEnd = unit.path && unit.path.length > 0 ? unit.path[unit.path.length - 1]! : null;
+        const aimMoved =
+          !pathEnd || Math.hypot(pathEnd.x - aimX, pathEnd.z - aimZ) > 6;
+        if (!unit.moving || (unit.chaseCooldown <= 0 && aimMoved)) {
+          const path = this.pathTowards(unit, aimX, aimZ);
           if (path && path.length >= 2) {
             unit.path = path;
             unit.pathIndex = 1;
@@ -1827,13 +3068,13 @@ export class World {
         const extra = this.useAbility(unit, target);
         if (extra > 0) attack = { ...attack, damage: attack.damage + extra };
         this.dealDamage(attack, unit.def.unitClass, unit.def.counters, target, unit.owner, unit);
-        unit.animPhase += 0.5; // a strike swing
       }
     }
   }
 
   /** Towers and other armed buildings fire at enemies in range (ships yes, flying only when the shot is ranged). */
   private tickTowers(dt: number): void {
+    if (this.tickCount < this.ceasefireUntil) return;
     for (const building of this.buildings) {
       const baseAttack = building.bonusAttack ?? building.def.attack;
       if (!building.alive || !building.complete || !baseAttack) continue;
@@ -1843,7 +3084,11 @@ export class World {
       const attack: Attack = {
         ...baseAttack,
         damage: Math.round(baseAttack.damage * effect.towerAttack),
-        range: baseAttack.range + effect.towerRange,
+        // Hades' towers reach further.
+        range:
+          baseAttack.range +
+          effect.towerRange +
+          (building.owner >= 0 ? (majorGodBonus(this.player(building.owner).majorGod).towerRangeBonus ?? 0) : 0),
       };
       building.attackCooldown = (building.attackCooldown ?? 0) - dt;
       if (building.attackCooldown > 0) continue;
@@ -1857,9 +3102,23 @@ export class World {
 
   /** Moves one unit along its path for one tick. */
   private stepUnit(unit: Unit, dt: number): void {
-    let remaining = unit.def.speed * this.technologyEffect(unit.owner).unitSpeed * dt;
+    // Zeus' infantry marches faster than other gods' foot soldiers.
+    const infantryBonus =
+      unit.def.unitClass === "infantry" && unit.owner >= 0
+        ? (this.majorBonusOf(unit.owner).infantrySpeedMultiplier ?? 1)
+        : 1;
+    let remaining =
+      unit.def.speed *
+      this.technologyEffect(unit.owner).unitSpeed *
+      infantryBonus *
+      (unit.formation === "turtle" ? 0.8 : 1) *
+      (this.relicEffectOf(unit)?.speedMultiplier ?? 1) *
+      this.classSpeedFor(unit.owner, unit.def.unitClass) *
+      dt;
     let repathed = false;
-    while (remaining > 0 && unit.pathIndex < unit.path!.length) {
+    // Bounded: a normal tick crosses only a few waypoints, and the bound also
+    // stops a wedged unit creeping in 10% steps for the whole tick budget.
+    for (let guard = 0; remaining > 0 && unit.path && unit.pathIndex < unit.path.length && guard < 64; guard++) {
       const current = unit.path!;
       const target = current[unit.pathIndex]!;
       const dx = target.x - unit.x;
@@ -1870,92 +3129,77 @@ export class World {
         continue;
       }
       const step = Math.min(remaining, distance);
+      // A floating-point sliver of movement left is not a stuck unit: stop
+      // here instead of treating a zero-length move as blocked and burning
+      // the rest of the path.
+      if (step < 1e-9) break;
+      const startX = unit.x;
+      const startZ = unit.z;
+      const tryMove = (mx: number, mz: number): number => {
+        if (this.movementBlocked(unit, mx, mz)) return 0;
+        unit.x = mx;
+        unit.z = mz;
+        return Math.hypot(mx - startX, mz - startZ);
+      };
+      // Never step into water (or land, for a ship), a cliff or a blocked cell:
+      // slide along instead. The midpoint is checked for water only, so a step
+      // cannot hop over the corner of a shore cell between two free cells
+      // (feet in the waves), without wedging units on every tree corner.
       const nx = unit.x + (dx / distance) * step;
       const nz = unit.z + (dz / distance) * step;
-      // Never step into water (or land, for a ship), a cliff or a blocked cell: slide along instead.
-      if (this.movementBlocked(unit, nx, nz)) {
-        const slideX = unit.x + (dz / distance) * step;
-        const slideZ = unit.z - (dx / distance) * step;
-        if (!this.movementBlocked(unit, slideX, slideZ)) {
-          unit.x = slideX;
-          unit.z = slideZ;
-        } else {
-          // Wedged into a corner (a prop's blocked circle can cover cell edges
-          // while the centre stays "free"): creep forward, then sideways, as far
-          // as the block allows, instead of skipping the waypoint and freezing.
-          let crept = false;
+      const midX = (unit.x + nx) / 2;
+      const midZ = (unit.z + nz) / 2;
+      let moved = 0;
+      if (
+        !this.movementBlocked(unit, nx, nz) &&
+        (unit.def.role === "ship" || unit.def.flying || !this.grid.isWaterBlockedWorld(midX, midZ))
+      ) {
+        moved = tryMove(nx, nz);
+      }
+      if (!moved) {
+        // Slide sideways — either side, not just the right-hand one: a wall
+        // corner that blocks the right slide used to leave the unit wedged.
+        const px = dz / distance;
+        const pz = -dx / distance;
+        moved =
+          tryMove(unit.x + px * step, unit.z + pz * step) ||
+          tryMove(unit.x - px * step, unit.z - pz * step);
+        if (!moved) {
+          // Creep forward or sideways as far as the block allows, in shrinking
+          // fractions, rather than skipping the waypoint and freezing.
           for (const fraction of [0.75, 0.5, 0.25, 0.1]) {
-            const cx = unit.x + (dx / distance) * step * fraction;
-            const cz = unit.z + (dz / distance) * step * fraction;
-            if (!this.movementBlocked(unit, cx, cz)) {
-              unit.x = cx;
-              unit.z = cz;
-              remaining -= step * fraction;
-              crept = true;
-              break;
-            }
+            moved =
+              tryMove(unit.x + (dx / distance) * step * fraction, unit.z + (dz / distance) * step * fraction) ||
+              tryMove(unit.x + px * step * fraction, unit.z + pz * step * fraction) ||
+              tryMove(unit.x - px * step * fraction, unit.z - pz * step * fraction);
+            if (moved) break;
           }
-          if (!crept) {
-            for (const fraction of [0.75, 0.5, 0.25, 0.1]) {
-              const sx = unit.x + (dz / distance) * step * fraction;
-              const sz = unit.z - (dx / distance) * step * fraction;
-              if (!this.movementBlocked(unit, sx, sz)) {
-                unit.x = sx;
-                unit.z = sz;
-                remaining -= step * fraction;
-                crept = true;
-                break;
-              }
-            }
-          }
-          if (!crept) {
-            // Fully stuck in a local pocket: step to any nearby free cell that
-            // gets us closer to the final waypoint (the old code froze here).
-            const end = current[current.length - 1]!;
-            const here = this.grid.cellAt(unit.x, unit.z);
-            let bestDistance = Math.hypot(end.x - unit.x, end.z - unit.z);
-            let best: { x: number; z: number } | null = null;
-            for (let ox = -2; ox <= 2; ox++) {
-              for (let oz = -2; oz <= 2; oz++) {
-                const cx = here.cx + ox;
-                const cz = here.cz + oz;
-                if (cx < 0 || cz < 0 || cx >= this.grid.cols || cz >= this.grid.rows) continue;
-                const centre = this.grid.cellCentre(cx, cz);
-                if (this.movementBlocked(unit, centre.x, centre.z)) continue;
-                const d = Math.hypot(end.x - centre.x, end.z - centre.z);
-                if (d < bestDistance - 0.01) {
-                  bestDistance = d;
-                  best = centre;
-                }
-              }
-            }
-            if (best) {
-              unit.x = best.x;
-              unit.z = best.z;
-              unit.heading = Math.atan2(dx, dz);
-              continue;
-            }
-            // Otherwise re-path from here towards the final waypoint.
-            if (!repathed) {
-              repathed = true;
-              const alt = this.pathTowards(unit, end.x, end.z);
-              if (alt && alt.length >= 2) {
-                unit.path = alt;
-                unit.pathIndex = 1;
-                continue;
-              }
-            }
-            unit.pathIndex++;
+        }
+      }
+      if (!moved) {
+        // Fully stuck this tick: re-path once from here, else skip the
+        // waypoint. Never teleport to a nearby cell centre — a multi-unit
+        // jump in one tick reads as a dashing, spinning unit.
+        const end = current[current.length - 1]!;
+        if (!repathed) {
+          repathed = true;
+          const alt = this.pathTowards(unit, end.x, end.z);
+          if (alt && alt.length >= 2) {
+            unit.path = alt;
+            unit.pathIndex = 1;
             continue;
           }
         }
-      } else {
-        unit.x = nx;
-        unit.z = nz;
+        unit.pathIndex++;
+        continue;
       }
-      unit.heading = Math.atan2(dx, dz);
-      unit.animPhase += step;
-      remaining -= step;
+      // Face where the body actually went (slides and creeps included), not
+      // where the waypoint lies: facing the waypoint while sliding sideways
+      // is the crab-walk that makes a marching column look broken.
+      const mdx = unit.x - startX;
+      const mdz = unit.z - startZ;
+      if (Math.hypot(mdx, mdz) > 0.0001) unit.heading = Math.atan2(mdx, mdz);
+      remaining -= moved;
     }
     if (unit.path && unit.pathIndex >= unit.path.length) {
       unit.path = null;
@@ -1975,6 +3219,14 @@ export class World {
     if (unit.state === "build" && site) {
       return Math.hypot(site.x - unit.x, site.z - unit.z) <= site.def.radius + 1.6;
     }
+    if (unit.state === "worship" && unit.worshipTarget) {
+      return Math.hypot(unit.worshipTarget.x - unit.x, unit.worshipTarget.z - unit.z) <= unit.worshipTarget.def.radius + 3;
+    }
+    if (unit.state === "trade") {
+      const target =
+        unit.tradePhase === "toDestination" || unit.tradePhase === "atDestination" ? unit.tradeTo : unit.tradeFrom;
+      if (target) return Math.hypot(target.x - unit.x, target.z - unit.z) <= target.def.radius + 2.6;
+    }
     const drop = unit.dropOff;
     if (unit.state === "gather" && unit.gatherPhase === "toDrop" && drop !== null && unit.carry > 0) {
       // The exact reach adds the stand-off of the nearest walkable cell; this
@@ -1986,6 +3238,27 @@ export class World {
 
   /** Runs the arrival logic for units that are not walking: gathering, building. */
   private workUnit(unit: Unit, dt: number): void {
+    if (unit.state === "trade") {
+      this.tickTrade(unit, dt);
+      return;
+    }
+    if (unit.state === "worship") {
+      const temple = unit.worshipTarget;
+      if (!temple || !temple.alive || !temple.complete) {
+        unit.state = "idle";
+        unit.worshipTarget = null;
+        return;
+      }
+      const distance = Math.hypot(temple.x - unit.x, temple.z - unit.z);
+      if (distance > temple.def.radius + 3 && !unit.moving) {
+        this.sendToBuilding(unit, temple);
+        if (!unit.moving) {
+          unit.state = "idle";
+          unit.worshipTarget = null;
+        }
+      }
+      return; // praying: favour is counted in tickFavor
+    }
     if (unit.state === "gather" && unit.gatherTarget) {
       const target = unit.gatherTarget;
       if (unit.gatherPhase === "toSource") {
@@ -2090,11 +3363,15 @@ export class World {
         unit.path = null;
         unit.pathIndex = 0;
         const player = this.player(unit.owner);
-        const rate = (player.instant ? 10 : 1) * (player.handicap || 1) * (player.lightning ? 1.6 : 1);
+        // Loki builds faster; Oranos' Titan Gate charges faster still.
+        const godRate =
+          player.majorGod === "loki" ? 1.15 : player.majorGod === "oranos" && building.def.id.endsWith("-titan-gate") ? 1.6 : 1;
+        const rate = (player.instant ? 10 : 1) * (player.handicap || 1) * (player.lightning ? 1.6 : 1) * godRate;
         building.progress = Math.min(1, building.progress + (rate * dt) / Math.max(1, building.def.buildTime));
         if (building.progress >= 1) {
           building.progress = 1;
           building.state = "complete";
+          this.onBuildingCompleted(building);
           // A finished Wonder starts the victory countdown.
           if (building.def.wonder && building.wonderRemaining === null) {
             building.wonderRemaining = WONDER_SECONDS;
@@ -2128,12 +3405,30 @@ export class World {
         const sz = building.z + Math.sin(angle) * (building.def.radius + 0.8);
         const unit = this.spawn(item.unitId, building.owner, sx, sz);
         if (building.rally) this.moveOrder([unit], building.rally.x, building.rally.z);
+        else this.autoStartTrade(unit, building);
         // Auto-queue: re-train the same unit while affordable.
         if (building.autoQueue.has(item.unitId)) {
           // train() re-checks cost and population.
           this.train(building, item.unitId);
         }
       }
+    }
+  }
+
+  /** Advances Titan Gate rituals; a finished charge lets the Titan walk out. */
+  private tickTitanRituals(dt: number): void {
+    for (const building of this.buildings) {
+      if (!building.alive || !building.complete || !building.ritualCharging) continue;
+      if (this.tickCount < (building.silencedUntil ?? 0)) continue;
+      building.ritualRemaining -= dt;
+      if (building.ritualRemaining > 0) continue;
+      building.ritualCharging = false;
+      building.ritualRemaining = 0;
+      building.ritualTotal = 0;
+      const unit = this.spawn("titan", building.owner, building.x, building.z + building.def.radius + 3);
+      if (building.rally) this.moveOrder([unit], building.rally.x, building.rally.z);
+      this.powerEvents.push({ kind: "titan", x: building.x, z: building.z, radius: building.def.radius });
+      if (building.autoQueue.has("titan")) this.train(building, "titan");
     }
   }
 
@@ -2413,7 +3708,7 @@ export class World {
       const free =
         unit.def.role === "ship"
           ? this.grid.nearestSailable(unit.x, unit.z, 4)
-          : this.grid.nearestFree(unit.x, unit.z, 3);
+          : this.grid.nearestFree(unit.x, unit.z, 3, this.gatePredicateFor(unit.owner));
       if (!free) continue;
       const centre = this.grid.cellCentre(free.cx, free.cz);
       const taken = this.units.some(

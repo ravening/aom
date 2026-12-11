@@ -52,6 +52,10 @@ export class Building {
   readonly garrisoned: number[] = [];
   /** Seconds left on the Wonder victory countdown, or null when not running. */
   wonderRemaining: number | null = null;
+  /** Titan Gate ritual: while charging, a Titan is rising through the gate. */
+  ritualCharging = false;
+  ritualRemaining = 0;
+  ritualTotal = 0;
   /** Set by the Citadel god power: this building gains a ranged attack. */
   bonusAttack: Attack | null = null;
 
@@ -68,6 +72,12 @@ export class Building {
 
   get complete(): boolean {
     return this.state === "complete";
+  }
+
+  /** 0 to 1 while the Titan Gate ritual charges. */
+  get ritualProgress(): number {
+    if (!this.ritualCharging || this.ritualTotal <= 0) return 0;
+    return Math.max(0, Math.min(1, 1 - this.ritualRemaining / this.ritualTotal));
   }
 
   get cost(): ResourceAmount {

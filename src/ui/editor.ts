@@ -11,6 +11,7 @@ import { heightAt, type Terrain } from "../sim/terrain";
 import { World } from "../sim/world";
 import { PLAYER_COLORS } from "../render/UnitsView";
 import type { Difficulty } from "../ai/ai";
+import type { TriggerAction, TriggerCondition, TriggerDef } from "../sim/triggers";
 import {
   defaultScenario,
   deleteScenario,
@@ -45,6 +46,7 @@ export function createEditor(): EditorUi {
   const timelimitInput = document.getElementById("ed-timelimit") as HTMLInputElement;
   const cheatsInput = document.getElementById("ed-cheats") as HTMLInputElement;
   const revealInput = document.getElementById("ed-reveal") as HTMLInputElement;
+  const lockDiplomacyInput = document.getElementById("ed-lock-diplomacy") as HTMLInputElement;
   const playersDiv = document.getElementById("ed-players")!;
   const addPlayerButton = document.getElementById("ed-add-player") as HTMLButtonElement;
   const canvas = document.getElementById("ed-canvas") as HTMLCanvasElement;
@@ -61,6 +63,20 @@ export function createEditor(): EditorUi {
     erase: document.getElementById("ed-tab-erase") as HTMLButtonElement,
   };
   const context = canvas.getContext("2d")!;
+  const trigList = document.getElementById("ed-triggers")!;
+  const trigCond = document.getElementById("ed-trig-cond") as HTMLSelectElement;
+  const trigAction = document.getElementById("ed-trig-action") as HTMLSelectElement;
+  const trigOnce = document.getElementById("ed-trig-once") as HTMLInputElement;
+  const trigAdd = document.getElementById("ed-trig-add") as HTMLButtonElement;
+  const trigNums = [1, 2, 3, 4].map((n) => document.getElementById(`ed-trig-n${n}`) as HTMLInputElement);
+  const trigNumRows = [1, 2, 3, 4].map((n) => document.getElementById(`ed-trig-n${n}-row`)!);
+  const trigNumLabels = [1, 2, 3, 4].map((n) => document.getElementById(`ed-trig-n${n}-label`)!);
+  const trigText = document.getElementById("ed-trig-text") as HTMLInputElement;
+  const trigText2 = document.getElementById("ed-trig-text2") as HTMLInputElement;
+  const trigTextRow = document.getElementById("ed-trig-text-row")!;
+  const trigText2Row = document.getElementById("ed-trig-text2-row")!;
+  const trigTextLabel = document.getElementById("ed-trig-text-label")!;
+  const trigText2Label = document.getElementById("ed-trig-text2-label")!;
 
   let open = false;
   let current = defaultScenario();
@@ -93,6 +109,7 @@ export function createEditor(): EditorUi {
     label.className = "check-line";
     const input = document.createElement("input");
     input.type = "checkbox";
+    input.name = "victory";
     input.value = victory.id;
     label.appendChild(input);
     label.appendChild(document.createTextNode(victory.name));
@@ -224,6 +241,8 @@ export function createEditor(): EditorUi {
       const row = document.createElement("div");
       row.className = "ed-player-row";
       const cultureSelect = document.createElement("select");
+      cultureSelect.name = `player-${i}-culture`;
+      cultureSelect.setAttribute("aria-label", `Player ${i + 1} civilization`);
       for (const c of allCultures()) {
         const option = document.createElement("option");
         option.value = c.id;
@@ -238,6 +257,8 @@ export function createEditor(): EditorUi {
         renderPalette();
       });
       const godSelect = document.createElement("select");
+      godSelect.name = `player-${i}-god`;
+      godSelect.setAttribute("aria-label", `Player ${i + 1} major god`);
       for (const god of majorGodChoices(player.culture)) {
         const option = document.createElement("option");
         option.value = god.id;
@@ -248,23 +269,32 @@ export function createEditor(): EditorUi {
       godSelect.addEventListener("change", () => (player.majorGod = godSelect.value));
       const teamInput = document.createElement("input");
       teamInput.type = "number";
+      teamInput.name = `player-${i}-team`;
+      teamInput.setAttribute("aria-label", `Player ${i + 1} team`);
       teamInput.min = "0";
       teamInput.max = "7";
       teamInput.value = String(player.team);
       teamInput.title = "Team";
+      teamInput.disabled = current.lockDiplomacy ?? false;
       teamInput.addEventListener("change", () => (player.team = Number(teamInput.value) || 0));
       const colorInput = document.createElement("input");
       colorInput.type = "number";
+      colorInput.name = `player-${i}-colour`;
+      colorInput.setAttribute("aria-label", `Player ${i + 1} colour`);
       colorInput.min = "0";
       colorInput.max = "7";
       colorInput.value = String(player.color);
       colorInput.title = "Colour";
       colorInput.addEventListener("change", () => (player.color = Number(colorInput.value) || 0));
       const humanSelect = document.createElement("select");
+      humanSelect.name = `player-${i}-type`;
+      humanSelect.setAttribute("aria-label", `Player ${i + 1} type`);
       humanSelect.innerHTML = '<option value="human">Human</option><option value="computer">Computer</option>';
       humanSelect.value = player.isComputer ? "computer" : "human";
       humanSelect.addEventListener("change", () => (player.isComputer = humanSelect.value === "computer"));
       const diffSelect = document.createElement("select");
+      diffSelect.name = `player-${i}-difficulty`;
+      diffSelect.setAttribute("aria-label", `Player ${i + 1} difficulty`);
       for (const d of DIFFICULTIES) {
         const option = document.createElement("option");
         option.value = d;
@@ -276,6 +306,7 @@ export function createEditor(): EditorUi {
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "pc-button small";
+      remove.setAttribute("aria-label", `Remove player ${i + 1}`);
       remove.textContent = "✕";
       remove.disabled = current.players.length <= 2;
       remove.addEventListener("click", () => {
@@ -334,6 +365,156 @@ export function createEditor(): EditorUi {
     }
   }
 
+  /** Which numeric/text fields each condition and action type needs. */
+  const COND_LABELS: Record<string, readonly string[]> = {
+    timer: ["Seconds", "", "", ""],
+    unitKilled: ["Count", "Owner (-1 any)", "", ""],
+    buildingDestroyed: ["Count", "Owner (-1 any)", "", ""],
+    unitEntersArea: ["X", "Z", "Radius", "Owner (-1 any)"],
+  };
+  const ACTION_LABELS: Record<string, { nums: readonly string[]; text: string; text2: string }> = {
+    dialogue: { nums: ["", "", "", ""], text: "Line", text2: "Speaker" },
+    chat: { nums: ["", "", "", ""], text: "Message", text2: "" },
+    setObjective: { nums: ["", "", "", ""], text: "Objective", text2: "" },
+    spawnUnit: { nums: ["Owner", "X", "Z", ""], text: "", text2: "Unit def id" },
+    giveResources: { nums: ["Owner", "Food", "Wood", "Gold"], text: "", text2: "" },
+    moveCamera: { nums: ["X", "Z", "", ""], text: "", text2: "" },
+    winPlayer: { nums: ["Owner", "", "", ""], text: "", text2: "" },
+    losePlayer: { nums: ["Owner", "", "", ""], text: "", text2: "" },
+  };
+
+  function refreshTrigLabels(): void {
+    const condLabels = COND_LABELS[trigCond.value] ?? [];
+    const actLabels = ACTION_LABELS[trigAction.value] ?? { nums: [], text: "", text2: "" };
+    const nums = trigNums.map((_, i) => condLabels[i] || actLabels.nums[i] || "");
+    nums.forEach((label, i) => {
+      trigNumLabels[i]!.textContent = label || `Value ${i + 1}`;
+      trigNumRows[i]!.classList.toggle("hidden", label === "");
+    });
+    trigTextLabel.textContent = actLabels.text || "Text";
+    trigTextRow.classList.toggle("hidden", actLabels.text === "");
+    trigText2Label.textContent = actLabels.text2 === "Unit def id" ? "Unit def id" : "Speaker / killed def";
+    trigText2Row.classList.toggle("hidden", actLabels.text2 === "");
+  }
+
+  function optNum(input: HTMLInputElement): number | undefined {
+    const value = input.value.trim();
+    if (value === "") return undefined;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : undefined;
+  }
+
+  function buildTriggerFromForm(): TriggerDef {
+    const [n1, n2, n3, n4] = trigNums.map(optNum);
+    const text = trigText.value.trim();
+    const text2 = trigText2.value.trim();
+    let condition: TriggerCondition;
+    switch (trigCond.value) {
+      case "unitKilled":
+        condition = {
+          type: "unitKilled",
+          count: n1 ?? 1,
+          ...(text2 ? { defId: text2 } : {}),
+          ...(n2 !== undefined && n2 >= 0 ? { owner: n2 } : {}),
+        };
+        break;
+      case "buildingDestroyed":
+        condition = { type: "buildingDestroyed", count: n1 ?? 1, ...(n2 !== undefined && n2 >= 0 ? { owner: n2 } : {}) };
+        break;
+      case "unitEntersArea":
+        condition = {
+          type: "unitEntersArea",
+          x: n1 ?? 0,
+          z: n2 ?? 0,
+          radius: n3 ?? 5,
+          ...(n4 !== undefined && n4 >= 0 ? { owner: n4 } : {}),
+          ...(text2 ? { defId: text2 } : {}),
+        };
+        break;
+      default:
+        condition = { type: "timer", afterSeconds: n1 ?? 30 };
+    }
+    let action: TriggerAction;
+    switch (trigAction.value) {
+      case "chat":
+        action = { type: "chat", text: text || "A raven brings tidings…" };
+        break;
+      case "setObjective":
+        action = { type: "setObjective", text: text || "Complete the objective." };
+        break;
+      case "spawnUnit":
+        action = { type: "spawnUnit", defId: text2 || "greek-hoplite", owner: n1 ?? 1, x: n2 ?? 0, z: n3 ?? 0 };
+        break;
+      case "giveResources":
+        action = { type: "giveResources", owner: n1 ?? 0, food: n2, wood: n3, gold: n4 };
+        break;
+      case "moveCamera":
+        action = { type: "moveCamera", x: n1 ?? 0, z: n2 ?? 0 };
+        break;
+      case "winPlayer":
+        action = { type: "winPlayer", owner: n1 ?? 0 };
+        break;
+      case "losePlayer":
+        action = { type: "losePlayer", owner: n1 ?? 0 };
+        break;
+      default:
+        action = { type: "dialogue", speaker: text2 || "Bromios", text: text || "…" };
+    }
+    return { id: `trig-${Date.now()}`, once: trigOnce.checked, condition, actions: [action] };
+  }
+
+  function describeTrigger(trigger: TriggerDef): string {
+    const c = trigger.condition;
+    const cond =
+      c.type === "timer"
+        ? `after ${c.afterSeconds}s`
+        : c.type === "unitKilled"
+          ? `${c.count ?? 1} kill(s)${c.defId ? ` of ${c.defId}` : ""}`
+          : c.type === "buildingDestroyed"
+            ? `${c.count ?? 1} building(s) destroyed`
+            : `enters (${c.x.toFixed(0)},${c.z.toFixed(0)}) r${c.radius}`;
+    const a = trigger.actions[0];
+    const act = a
+      ? a.type === "dialogue"
+        ? `dialogue: ${a.speaker}`
+        : a.type === "spawnUnit"
+          ? `spawn ${a.defId}`
+          : a.type
+      : "nothing";
+    return `${cond} → ${act}${trigger.once ? "" : " (repeats)"}`;
+  }
+
+  function renderTriggers(): void {
+    trigList.textContent = "";
+    const triggers = current.triggers ?? [];
+    if (triggers.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No triggers yet.";
+      trigList.appendChild(empty);
+      return;
+    }
+    triggers.forEach((trigger, index) => {
+      const row = document.createElement("div");
+      row.className = "ed-scenario-row";
+      const label = document.createElement("span");
+      label.className = "save-name";
+      label.textContent = describeTrigger(trigger);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "pc-button small";
+      del.textContent = "Delete";
+      del.setAttribute("aria-label", `Delete trigger ${index + 1}`);
+      del.addEventListener("click", () => {
+        current.triggers?.splice(index, 1);
+        renderTriggers();
+      });
+      row.appendChild(label);
+      row.appendChild(del);
+      trigList.appendChild(row);
+    });
+  }
+
   /** Pushes the current scenario into the input fields. */
   function syncInputs(): void {
     nameInput.value = current.name;
@@ -344,11 +525,13 @@ export function createEditor(): EditorUi {
     timelimitInput.value = String(current.timeLimitMinutes);
     cheatsInput.checked = current.allowCheats;
     revealInput.checked = current.revealMap;
+    lockDiplomacyInput.checked = current.lockDiplomacy ?? false;
     for (const input of Array.from(victoriesDiv.querySelectorAll<HTMLInputElement>("input"))) {
       input.checked = current.victories.includes(input.value as never);
     }
     renderPlayers();
     renderPalette();
+    renderTriggers();
   }
 
   /** Pulls the input fields into the current scenario. */
@@ -361,6 +544,7 @@ export function createEditor(): EditorUi {
     current.timeLimitMinutes = Number(timelimitInput.value) || 20;
     current.allowCheats = cheatsInput.checked;
     current.revealMap = revealInput.checked;
+    current.lockDiplomacy = lockDiplomacyInput.checked;
     current.victories = Array.from(victoriesDiv.querySelectorAll<HTMLInputElement>("input"))
       .filter((i) => i.checked)
       .map((i) => i.value as never);
@@ -383,8 +567,21 @@ export function createEditor(): EditorUi {
   timelimitInput.addEventListener("change", readInputs);
   cheatsInput.addEventListener("change", readInputs);
   revealInput.addEventListener("change", readInputs);
+  lockDiplomacyInput.addEventListener("change", () => {
+    readInputs();
+    renderPlayers();
+  });
   victoriesDiv.addEventListener("change", readInputs);
   ownerSelect.addEventListener("change", renderPalette);
+  trigCond.addEventListener("change", refreshTrigLabels);
+  trigAction.addEventListener("change", refreshTrigLabels);
+  trigAdd.addEventListener("click", () => {
+    readInputs();
+    current.triggers = [...(current.triggers ?? []), buildTriggerFromForm()];
+    trigText.value = "";
+    trigText2.value = "";
+    renderTriggers();
+  });
   for (const t of Object.keys(tabButtons) as Tab[]) {
     tabButtons[t].addEventListener("click", () => {
       tab = t;

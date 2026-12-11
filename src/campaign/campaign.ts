@@ -9,9 +9,57 @@ import { unitDef } from "../data/units";
 import { buildMatch, type BuiltMatch } from "../core/match";
 import { heightAt } from "../sim/terrain";
 import type { Unit, World } from "../sim/world";
-import { MISSIONS, type BriefingLine, type Mission } from "./missions";
+import { campaignById, CAMPAIGNS, type CampaignDef } from "./campaigns";
+import type { BriefingLine, Mission } from "./missions";
+import type { TriggerDef } from "../sim/triggers";
+import type { Difficulty } from "../ai/ai";
 
 const PROGRESS_KEY = "pantheon-clash.campaign";
+const CAMPAIGNS_KEY = "pantheon-clash.campaigns.v1";
+const DIFFICULTY_KEY = "pantheon-clash.campaign-difficulty";
+
+/** Campaign difficulty, chosen on the campaign screen (persisted). */
+export type CampaignDifficulty = "easy" | "moderate" | "hard" | "titan";
+
+export interface CampaignDifficultyInfo {
+  readonly label: string;
+  readonly description: string;
+  /** Enemy AI level for every mission at this difficulty. */
+  readonly enemyDifficulty: Difficulty;
+  /** Enemy gather/build/train speed multiplier (the sim's handicap). */
+  readonly handicap: number;
+}
+
+export const CAMPAIGN_DIFFICULTIES: Record<CampaignDifficulty, CampaignDifficultyInfo> = {
+  easy: {
+    label: "Easy",
+    description: "A gentler enemy: slower to gather, build and train.",
+    enemyDifficulty: "easy",
+    handicap: 0.75,
+  },
+  moderate: {
+    label: "Moderate",
+    description: "The campaign as written: a fair fight on even terms.",
+    enemyDifficulty: "moderate",
+    handicap: 1,
+  },
+  hard: {
+    label: "Hard",
+    description: "A seasoned enemy commander, gathering and training 25% faster.",
+    enemyDifficulty: "hard",
+    handicap: 1.25,
+  },
+  titan: {
+    label: "Titan",
+    description: "For heroes already told this legend once: a ruthless enemy, 60% faster.",
+    enemyDifficulty: "titan",
+    handicap: 1.6,
+  },
+};
+
+function isCampaignDifficulty(value: string | null): value is CampaignDifficulty {
+  return value === "easy" || value === "moderate" || value === "hard" || value === "titan";
+}
 
 export interface CampaignCallbacks {
   /** Shows one dialogue line; the player clicks Next. */
@@ -30,7 +78,9 @@ export interface CampaignCallbacks {
 }
 
 export class Campaign {
-  private unlocked = 0;
+  private unlockedByCampaign = new Map<string, number>();
+  private activeCampaignId = "claw-gate";
+  private difficulty: CampaignDifficulty = "moderate";
   private current: Mission | null = null;
   private surviveRemaining = 0;
   private callbacks: CampaignCallbacks | null = null;
@@ -48,16 +98,85 @@ export class Campaign {
       if (saved) {
         // Clamp both ways: a corrupt negative value used to lock even mission 1.
         const value = Math.floor(Number(JSON.parse(saved).unlocked) || 0);
-        this.unlocked = Math.max(0, Math.min(MISSIONS.length - 1, value));
+        const claw = campaignById("claw-gate");
+        this.unlockedByCampaign.set("claw-gate", Math.max(0, Math.min(claw.missions.length - 1, value)));
       }
     } catch {
-      this.unlocked = 0;
+      // storage blocked: every campaign starts at its first mission
+    }
+    try {
+      const raw = localStorage.getItem(CAMPAIGNS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        for (const def of CAMPAIGNS) {
+          const value = Math.floor(Number(parsed[def.id]) || 0);
+          const clamped = Math.max(0, Math.min(def.missions.length - 1, value));
+          // The per-campaign shelf wins over the legacy key when it has more.
+          this.unlockedByCampaign.set(def.id, Math.max(clamped, this.unlockedByCampaign.get(def.id) ?? 0));
+        }
+      }
+    } catch {
+      // storage blocked: defaults stand
+    }
+    try {
+      const savedDifficulty = localStorage.getItem(DIFFICULTY_KEY);
+      if (isCampaignDifficulty(savedDifficulty)) this.difficulty = savedDifficulty;
+    } catch {
+      // storage blocked: moderate stays
     }
   }
 
-  /** How many missions are unlocked (the first `unlocked + 1` are playable). */
+  /** Persists every campaign's progress (and the legacy Claw Gate key). */
+  private persistProgress(): void {
+    try {
+      const record: Record<string, number> = {};
+      for (const def of CAMPAIGNS) record[def.id] = this.unlockedByCampaign.get(def.id) ?? 0;
+      localStorage.setItem(CAMPAIGNS_KEY, JSON.stringify(record));
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify({ unlocked: record["claw-gate"] ?? 0 }));
+    } catch {
+      // storage full or blocked: progress stays in memory
+    }
+  }
+
+  /** The campaign currently on the shelf. */
+  get activeCampaign(): CampaignDef {
+    return campaignById(this.activeCampaignId);
+  }
+
+  get activeCampaignIdValue(): string {
+    return this.activeCampaignId;
+  }
+
+  /** Switches the active campaign (from the campaign select screen). */
+  setActiveCampaign(id: string): void {
+    this.activeCampaignId = campaignById(id).id;
+    this.current = null;
+    this.callbacks = null;
+  }
+
+  /** Unlocked index for one campaign. */
+  unlockedFor(id: string): number {
+    return this.unlockedByCampaign.get(campaignById(id).id) ?? 0;
+  }
+
+  /** The difficulty chosen on the campaign screen. */
+  get campaignDifficulty(): CampaignDifficulty {
+    return this.difficulty;
+  }
+
+  /** Changes the campaign difficulty for the next mission (persisted). */
+  setDifficulty(difficulty: CampaignDifficulty): void {
+    this.difficulty = difficulty;
+    try {
+      localStorage.setItem(DIFFICULTY_KEY, difficulty);
+    } catch {
+      // storage full or blocked: the choice stays in memory
+    }
+  }
+
+  /** How many missions are unlocked in the active campaign. */
   get progress(): number {
-    return this.unlocked;
+    return this.unlockedFor(this.activeCampaignId);
   }
 
   get currentMission(): Mission | null {
@@ -65,11 +184,11 @@ export class Campaign {
   }
 
   get missions(): readonly Mission[] {
-    return MISSIONS;
+    return this.activeCampaign.missions;
   }
 
   isUnlocked(index: number): boolean {
-    return index <= this.unlocked;
+    return index <= this.progress;
   }
 
   /**
@@ -77,7 +196,7 @@ export class Campaign {
    * played later with beginMission, once the world is on screen.
    */
   prepareMission(index: number): BuiltMatch {
-    const mission = MISSIONS[index]!;
+    const mission = this.missions[index]!;
     this.current = mission;
     this.surviveRemaining = mission.surviveSeconds ?? 0;
     this.missionSeconds = 0;
@@ -89,11 +208,12 @@ export class Campaign {
       ...defaultSetup(),
       mapId: mission.mapId,
       size: mission.size,
-      seed: 1000 + index * 977, // fixed: each mission always plays the same
-      allowCheats: false, // campaign: cheats off (CHANNEL SURFING still works)
+      seed: 1000 + index * 977 + CAMPAIGNS.findIndex((c) => c.id === this.activeCampaignId) * 10007, // fixed per mission
+      allowCheats: true, // campaign: cheats always on, mid-mission included
       revealMap: mission.revealMap ?? false,
       objectives: [...mission.objectives],
-      victories: mission.type === "wonder" ? ["wonder", "conquest"] : ["conquest"],
+      victories:
+        mission.type === "roleplay" ? [] : mission.type === "wonder" ? ["wonder", "conquest"] : ["conquest"],
       players: [
         {
           slot: 0,
@@ -108,27 +228,39 @@ export class Campaign {
         },
       ],
     };
-    // Enemy players.
+    // Enemy players: AI level and speed come from the campaign difficulty
+    // chosen on the campaign screen.
+    const difficultyInfo = CAMPAIGN_DIFFICULTIES[this.difficulty];
     const enemyCount = mission.enemyCount ?? 1;
     for (let i = 0; i < enemyCount; i++) {
       setup.players.push({
         slot: i + 1,
         name: `Enemy ${i + 1}`,
         culture: mission.enemyCulture ?? (mission.culture === "greek" ? "norse" : "greek"),
-        majorGod: "zeus",
+        majorGod: mission.enemyGod ?? "zeus",
         color: (i + 1) % 8,
         team: 1,
         isComputer: true,
-        difficulty: mission.act >= 3 ? "hard" : mission.act === 2 ? "moderate" : "easy",
-        handicap: 1,
+        difficulty: difficultyInfo.enemyDifficulty,
+        handicap: difficultyInfo.handicap,
       });
     }
 
     const match = buildMatch(setup);
     const world = match.world;
+    if (mission.triggers && mission.triggers.length > 0) {
+      world.triggers = JSON.parse(JSON.stringify(mission.triggers)) as TriggerDef[];
+    }
 
-    // Mission script: starting age, heroes, bosses.
+    // Mission script: starting age, granted resources, heroes, bosses.
     if (mission.startAge) world.player(0).age = mission.startAge;
+    if (mission.startResources) {
+      const player = world.player(0);
+      if (mission.startResources.food) player.add("food", mission.startResources.food);
+      if (mission.startResources.wood) player.add("wood", mission.startResources.wood);
+      if (mission.startResources.gold) player.add("gold", mission.startResources.gold);
+      if (mission.startResources.favor) player.add("favor", mission.startResources.favor);
+    }
     this.enemySpot = match.startSpots[1] ?? null;
     if (mission.startHeroes) {
       const spot = match.startSpots[0]!;
@@ -146,6 +278,15 @@ export class Campaign {
           }
         }
       });
+    }
+    if (mission.heroOnly) {
+      // Role-playing sections: the party walks alone, no town economy behind it.
+      for (const unit of world.units) {
+        if (unit.owner === 0 && unit.def.role !== "hero") unit.alive = false;
+      }
+      for (const building of world.buildings) {
+        if (building.owner === 0) building.alive = false;
+      }
     }
     return match;
   }
@@ -215,9 +356,19 @@ export class Campaign {
     if (!mission) return null;
 
     // Escort: the hero must live.
-    if (mission.type === "escort" && mission.escortUnit) {
+    if ((mission.type === "escort" || mission.type === "roleplay") && mission.escortUnit) {
       const hero = world.units.find((u) => u.owner === 0 && u.def.id === mission.escortUnit && u.alive);
       if (!hero) return "lost";
+    }
+    // Role-playing sections end when their objective is destroyed (a named
+    // boss by default, otherwise the whole enemy party) — no economy, no timer.
+    if (mission.type === "roleplay") {
+      const objectiveAlive = mission.objectiveUnit
+        ? world.units.some((u) => u.alive && u.owner !== 0 && u.def.id === mission.objectiveUnit && u.garrisonedIn === null)
+        : world.units.some(
+            (u) => u.alive && u.owner !== 0 && u.garrisonedIn === null && u.def.role !== "animal",
+          );
+      if (!objectiveAlive) return "won";
     }
     // Survive: the timer runs out = won (the Town Center must still stand).
     // Assault waves march from the enemy town on a timer — without them the
@@ -258,14 +409,12 @@ export class Campaign {
       this.callbacks = null;
       return;
     }
-    const index = MISSIONS.indexOf(mission);
-    const hasNext = index + 1 < MISSIONS.length;
-    this.unlocked = Math.max(this.unlocked, Math.min(MISSIONS.length - 1, index + 1));
-    try {
-      localStorage.setItem(PROGRESS_KEY, JSON.stringify({ unlocked: this.unlocked }));
-    } catch {
-      // storage full or blocked: progress stays in memory
-    }
+    const list = this.missions;
+    const index = list.indexOf(mission);
+    const hasNext = index + 1 < list.length;
+    const nextUnlocked = Math.max(this.progress, Math.min(list.length - 1, index + 1));
+    this.unlockedByCampaign.set(this.activeCampaignId, nextUnlocked);
+    this.persistProgress();
     const finish = (): void => {
       // A CHANNEL SURFING skip during the outro has already moved the story
       // on; the stale outro must not pop the old mission's end card over it.
@@ -286,14 +435,11 @@ export class Campaign {
   /** Skips to the next mission (CHANNEL SURFING cheat). Returns the next index, or -1. */
   skipToNext(): number {
     if (!this.current) return -1;
-    const index = MISSIONS.indexOf(this.current);
-    const next = Math.min(MISSIONS.length - 1, index + 1);
-    this.unlocked = Math.max(this.unlocked, next);
-    try {
-      localStorage.setItem(PROGRESS_KEY, JSON.stringify({ unlocked: this.unlocked }));
-    } catch {
-      // ignore
-    }
+    const list = this.missions;
+    const index = list.indexOf(this.current);
+    const next = Math.min(list.length - 1, index + 1);
+    this.unlockedByCampaign.set(this.activeCampaignId, Math.max(this.progress, next));
+    this.persistProgress();
     return next;
   }
 }

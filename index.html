@@ -203,18 +203,67 @@
       </div>
 
       <div id="campaign-screen" class="overlay hidden">
-        <div class="god-choice-card wide">
-          <h2>Campaign</h2>
-          <p id="campaign-progress" class="hint"></p>
-          <div id="campaign-acts"></div>
-          <button id="btn-campaign-back" class="pc-button large" type="button">Back</button>
+        <!-- Stylised chart behind the campaign panel: seas, landmasses and a
+             compass rose, in the spirit of the original game's menu art. -->
+        <svg class="campaign-map-bg" aria-hidden="true" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid slice">
+          <path class="map-land" d="M-40,430 C90,380 150,470 260,440 C370,410 360,300 470,300 C560,300 590,380 700,360 C810,340 830,240 940,250 C1010,256 1040,300 1060,290 L1060,660 L-40,660 Z" />
+          <path class="map-land" d="M120,90 C220,60 320,110 310,180 C300,250 180,260 130,210 C80,160 50,110 120,90 Z" />
+          <path class="map-land" d="M640,60 C760,30 880,80 870,160 C860,230 740,230 680,180 C620,130 560,85 640,60 Z" />
+          <path class="map-route" d="M80,470 C240,420 380,350 520,330 C660,310 760,300 900,300" />
+          <g class="map-compass" transform="translate(905,95)">
+            <circle r="34" />
+            <path d="M0,-44 L7,0 L0,44 L-7,0 Z M-44,0 L0,-7 L44,0 L0,7 Z" />
+            <text y="-52" text-anchor="middle">N</text>
+          </g>
+        </svg>
+        <div class="campaign-panel">
+          <header class="campaign-header">
+            <div>
+              <h2 id="campaign-title">The Claw Gate</h2>
+              <p id="campaign-subtitle" class="campaign-subtitle">Follow Althea and her band from the Greek islands to sunken Atlantis.</p>
+            </div>
+            <div id="campaign-progress" class="campaign-progress"></div>
+          </header>
+          <div class="campaign-layout">
+            <aside class="campaign-scroll">
+              <h3>Campaign</h3>
+              <label class="campaign-picker-label" for="campaign-picker">Choose a campaign</label>
+              <select id="campaign-picker" class="campaign-picker" aria-label="Choose a campaign"></select>
+              <h3>Acts</h3>
+              <div id="campaign-acts" role="tablist" aria-label="Campaign acts"></div>
+              <h3>Difficulty</h3>
+              <div id="campaign-difficulty" class="campaign-difficulty" role="group" aria-label="Campaign difficulty">
+                <button type="button" data-difficulty="easy">Easy</button>
+                <button type="button" data-difficulty="moderate">Moderate</button>
+                <button type="button" data-difficulty="hard">Hard</button>
+                <button type="button" data-difficulty="titan">Titan</button>
+              </div>
+              <p id="campaign-difficulty-desc" class="hint"></p>
+              <div class="campaign-scroll-buttons">
+                <button id="btn-campaign-continue" class="pc-button large" type="button">Continue</button>
+                <button id="btn-campaign-back" class="pc-button large" type="button">Back</button>
+              </div>
+            </aside>
+            <section class="campaign-path-wrap">
+              <h3 id="campaign-act-title"></h3>
+              <div id="campaign-path" class="campaign-path">
+                <svg id="campaign-route" aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <path id="campaign-route-todo" vector-effect="non-scaling-stroke" />
+                  <path id="campaign-route-done" vector-effect="non-scaling-stroke" />
+                </svg>
+              </div>
+            </section>
+            <aside id="campaign-detail" class="campaign-detail"></aside>
+          </div>
         </div>
       </div>
 
       <div id="briefing-screen" class="overlay hidden">
-        <div class="god-choice-card wide">
+        <div class="god-choice-card wide parchment-card">
           <h2 id="briefing-title"></h2>
           <p id="briefing-map" class="hint"></p>
+          <p id="briefing-meta" class="hint"></p>
+          <p id="briefing-heroes" class="hint"></p>
           <h3>Objectives</h3>
           <ul id="briefing-objectives"></ul>
           <div class="menu-buttons row">
@@ -226,6 +275,7 @@
 
       <div id="dialogue-box" class="hidden">
         <div class="dialogue-card">
+          <span id="dialogue-portrait" aria-hidden="true"></span>
           <b id="dialogue-speaker"></b>
           <p id="dialogue-text"></p>
           <button id="btn-dialogue-next" class="pc-button small" type="button">Next &#9656;</button>
@@ -263,6 +313,15 @@
         </div>
       </div>
 
+      <div id="pandora-box" class="overlay hidden">
+        <div class="god-choice-card wide parchment-card">
+          <h2>Pandora's Box</h2>
+          <p id="pandora-hint" class="hint"></p>
+          <div id="pandora-options" class="pandora-options"></div>
+          <button id="btn-pandora-close" class="pc-button large" type="button">Done</button>
+        </div>
+      </div>
+
       <div id="editor-screen" class="overlay hidden">
         <div class="editor-card">
           <h2>Scenario editor</h2>
@@ -278,6 +337,7 @@
               <label>Time limit (min) <input id="ed-timelimit" type="number" min="5" max="180" value="20" /></label>
               <label class="check-line"><input id="ed-cheats" type="checkbox" checked /> Allow cheats</label>
               <label class="check-line"><input id="ed-reveal" type="checkbox" /> Reveal map</label>
+              <label class="check-line"><input id="ed-lock-diplomacy" type="checkbox" /> Lock alliances (teams stand)</label>
               <h3>Players</h3>
               <div id="ed-players"></div>
               <button id="ed-add-player" class="pc-button small" type="button">Add player</button>
@@ -297,6 +357,33 @@
             <div class="editor-col">
               <h3>Saved scenarios</h3>
               <div id="ed-scenarios"></div>
+              <h3>Triggers</h3>
+              <div id="ed-triggers"></div>
+              <label>When <select id="ed-trig-cond">
+                <option value="timer">After seconds</option>
+                <option value="unitKilled">Units killed</option>
+                <option value="buildingDestroyed">Buildings destroyed</option>
+                <option value="unitEntersArea">Unit enters area</option>
+              </select></label>
+              <label>Then <select id="ed-trig-action">
+                <option value="dialogue">Show dialogue</option>
+                <option value="chat">Chat message</option>
+                <option value="setObjective">Set objective</option>
+                <option value="spawnUnit">Spawn unit</option>
+                <option value="giveResources">Give resources</option>
+                <option value="moveCamera">Move camera</option>
+                <option value="winPlayer">Player wins</option>
+                <option value="losePlayer">Player loses</option>
+              </select></label>
+              <label id="ed-trig-n1-row"><span id="ed-trig-n1-label">Seconds</span> <input id="ed-trig-n1" type="number" step="any" /></label>
+              <label id="ed-trig-n2-row" class="hidden"><span id="ed-trig-n2-label">Value 2</span> <input id="ed-trig-n2" type="number" step="any" /></label>
+              <label id="ed-trig-n3-row" class="hidden"><span id="ed-trig-n3-label">Value 3</span> <input id="ed-trig-n3" type="number" step="any" /></label>
+              <label id="ed-trig-n4-row" class="hidden"><span id="ed-trig-n4-label">Value 4</span> <input id="ed-trig-n4" type="number" step="any" /></label>
+              <label id="ed-trig-text-row"><span id="ed-trig-text-label">Text</span> <input id="ed-trig-text" type="text" placeholder="Line, message or objective" /></label>
+              <label id="ed-trig-text2-row"><span id="ed-trig-text2-label">Speaker</span> <input id="ed-trig-text2" type="text" placeholder="Speaker or unit def id" /></label>
+              <label class="check-line"><input id="ed-trig-once" type="checkbox" checked /> Fire once</label>
+              <button id="ed-trig-add" class="pc-button small" type="button">Add trigger</button>
+              <p class="hint">Example: timer 30s, then dialogue. Kills 5, then chat. Area triggers use map coordinates (see placements).</p>
               <div class="menu-buttons row">
                 <button id="ed-save" class="pc-button" type="button">Save</button>
                 <button id="ed-play" class="pc-button large" type="button">Play</button>
@@ -334,6 +421,7 @@
         <div class="loading-card">
           <h2>The game could not start</h2>
           <p id="error-message"></p>
+          <button id="btn-error-reload" class="pc-button large" type="button">Reload the game</button>
         </div>
       </div>
     </div>

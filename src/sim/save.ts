@@ -8,6 +8,7 @@ import { buildingDef } from "../data/buildings";
 import { minorGod } from "../data/gods";
 import { unitDef } from "../data/units";
 import { Unit, World, type GatherTarget } from "./world";
+import type { TriggerDef } from "./triggers";
 import type { Terrain, Prop } from "./terrain";
 
 export interface SaveData {
@@ -47,6 +48,8 @@ export interface SaveData {
     alive: boolean;
     foodAmount: number;
     hasRelic: boolean;
+    relicId: string | null;
+    relicPropIndex: number | null;
     path: { x: number; z: number }[] | null;
     pathIndex: number;
     carry: number;
@@ -58,6 +61,12 @@ export interface SaveData {
     attackTargetIsBuilding: boolean;
     dropOffId: number | null;
     garrisonedIn: number | null;
+    tradeFromId: number | null;
+    tradeToId: number | null;
+    tradePhase: string;
+    tradeTimer: number;
+    formation: string | null;
+    formationSlot: { x: number; z: number } | null;
     tempDef: string | null;
     tempDefUntil: number;
   }[];
@@ -76,9 +85,19 @@ export interface SaveData {
     autoQueue: string[];
     garrisoned: number[];
     wonderRemaining: number | null;
+    ritualCharging?: boolean;
+    ritualRemaining?: number;
+    ritualTotal?: number;
   }[];
   /** Remaining amounts of props that can run out, by index into the props array. */
   propAmounts: [number, number][];
+  /** Scenario triggers and which of them already fired (absent in older saves). */
+  triggers?: { defs: TriggerDef[]; fired: string[] };
+  /** Live market rates (absent in older saves). */
+  marketRates?: { food: number; wood: number; gold: number };
+  diplomacyLocked?: boolean;
+  /** Relic shrines: [prop index, x, z, relic id] (absent in older saves). */
+  relicProps?: [number, number, number, string | null][];
   settlements: { x: number; z: number; usedBy: number }[];
 }
 
@@ -121,6 +140,8 @@ export function serializeWorld(world: World, seed: number): SaveData {
       alive: u.alive,
       foodAmount: u.foodAmount,
       hasRelic: u.hasRelic,
+      relicId: u.relicId,
+      relicPropIndex: u.relicProp ? world.props.indexOf(u.relicProp) : null,
       path: u.path ? u.path.map((p) => ({ x: p.x, z: p.z })) : null,
       pathIndex: u.pathIndex,
       carry: u.carry,
@@ -132,6 +153,12 @@ export function serializeWorld(world: World, seed: number): SaveData {
       attackTargetIsBuilding: u.attackTarget ? !(u.attackTarget instanceof Unit) : false,
       dropOffId: u.dropOff ? u.dropOff.id : null,
       garrisonedIn: u.garrisonedIn,
+      tradeFromId: u.tradeFrom ? u.tradeFrom.id : null,
+      tradeToId: u.tradeTo ? u.tradeTo.id : null,
+      tradePhase: u.tradePhase,
+      tradeTimer: u.tradeTimer,
+      formation: u.formation,
+      formationSlot: u.formationSlot ? { ...u.formationSlot } : null,
       tempDef: u.tempDef ? u.tempDef.id : null,
       tempDefUntil: u.tempDefUntil,
     })),
@@ -150,15 +177,37 @@ export function serializeWorld(world: World, seed: number): SaveData {
       autoQueue: [...b.autoQueue],
       garrisoned: [...b.garrisoned],
       wonderRemaining: b.wonderRemaining,
+      ritualCharging: b.ritualCharging,
+      ritualRemaining: b.ritualRemaining,
+      ritualTotal: b.ritualTotal,
     })),
     propAmounts: world.props.map((prop, i) => [i, prop.amount] as [number, number]),
     settlements: world.settlements.map((s) => ({ x: s.x, z: s.z, usedBy: s.usedBy })),
+    triggers: world.triggers.length > 0 ? world.serializeTriggers() : undefined,
+    marketRates: { ...world.marketRates },
+    diplomacyLocked: world.diplomacyLocked,
+    relicProps: world.props.flatMap((prop, i) =>
+      prop.kind === "relic" ? [[i, prop.x, prop.z, prop.relicId ?? null] as [number, number, number, string | null]] : [],
+    ),
   };
 }
 
 /** Rebuilds a world from saved data and the map seed. */
 export function deserializeWorld(terrain: Terrain, props: Prop[], data: SaveData): World {
   if (data.version !== 1) throw new Error("This save file is from another version of the game.");
+  // A dropped relic may have moved since the map was generated: restore it.
+  for (const [index, x, z, relicId] of data.relicProps ?? []) {
+    let prop = props[index];
+    if (!prop) {
+      // A Capture-the-Relic prize created for this match was not in the generated props.
+      prop = { kind: "relic", x, z, rotation: 0, scale: 1, resource: null, amount: 1, relicId: relicId ?? undefined };
+      props.splice(index, 0, prop);
+    }
+    if (!prop) continue;
+    (prop as { x: number }).x = x;
+    (prop as { z: number }).z = z;
+    if (relicId) prop.relicId = relicId;
+  }
   const world = new World(terrain, props);
   for (const saved of data.players) {
     const player = world.addPlayer();
@@ -184,7 +233,7 @@ export function deserializeWorld(terrain: Terrain, props: Prop[], data: SaveData
     player.explored = saved.explored;
     player.instant = saved.instant;
     player.handicap = saved.handicap;
-    player.cheatsAllowed = saved.cheatsAllowed;
+    player.cheatsAllowed = true; // always on, even when an older save stored false
     player.lightning = saved.lightning;
   }
   for (const [index, amount] of data.propAmounts) {
@@ -209,6 +258,9 @@ export function deserializeWorld(terrain: Terrain, props: Prop[], data: SaveData
     for (const a of b.autoQueue) building.autoQueue.add(a);
     building.garrisoned.push(...b.garrisoned);
     building.wonderRemaining = b.wonderRemaining;
+    building.ritualCharging = b.ritualCharging ?? false;
+    building.ritualRemaining = b.ritualRemaining ?? 0;
+    building.ritualTotal = b.ritualTotal ?? 0;
     if (!b.alive) world.grid.unblockCircle(b.x, b.z, buildingDef(b.def).radius + 0.5);
   }
   for (const u of data.units) {
@@ -221,12 +273,17 @@ export function deserializeWorld(terrain: Terrain, props: Prop[], data: SaveData
     unit.alive = u.alive;
     unit.foodAmount = u.foodAmount;
     unit.hasRelic = u.hasRelic;
+    unit.relicId = u.relicId ?? (u.hasRelic ? "aegis-shield" : null);
     unit.path = u.path ? u.path.map((p) => ({ x: p.x, z: p.z })) : null;
     unit.pathIndex = u.pathIndex;
     unit.carry = u.carry;
     unit.gatherResource = u.gatherResource as typeof unit.gatherResource;
     unit.gatherPhase = u.gatherPhase as typeof unit.gatherPhase;
     unit.garrisonedIn = u.garrisonedIn;
+    unit.tradePhase = (u.tradePhase as typeof unit.tradePhase) ?? "toDestination";
+    unit.tradeTimer = u.tradeTimer ?? 0;
+    unit.formation = (u.formation as typeof unit.formation) ?? null;
+    unit.formationSlot = u.formationSlot ? { ...u.formationSlot } : null;
     unit.tempDef = u.tempDef ? unitDef(u.tempDef) : null;
     unit.tempDefUntil = u.tempDefUntil;
     if (!u.alive) unit.hp = 0;
@@ -261,7 +318,28 @@ export function deserializeWorld(terrain: Terrain, props: Prop[], data: SaveData
       const drop = world.buildings.find((b) => b.id === u.dropOffId);
       if (drop) unit.dropOff = drop;
     }
+    if (unit.hasRelic) {
+      const byIndex = u.relicPropIndex !== null && u.relicPropIndex !== undefined ? world.props[u.relicPropIndex] : undefined;
+      unit.relicProp = byIndex ?? world.props.find((p) => p.kind === "relic" && p.amount <= 0) ?? null;
+    }
+    if (u.tradeFromId !== null && u.tradeFromId !== undefined) {
+      const from = world.buildings.find((b) => b.id === u.tradeFromId);
+      if (from) unit.tradeFrom = from;
+    }
+    if (u.tradeToId !== null && u.tradeToId !== undefined) {
+      const to = world.buildings.find((b) => b.id === u.tradeToId);
+      if (to) unit.tradeTo = to;
+    }
   }
+  if (data.triggers) world.restoreTriggers(data.triggers);
+  if (data.marketRates) {
+    world.marketRates = {
+      food: Number.isFinite(data.marketRates.food) ? data.marketRates.food : world.marketRates.food,
+      wood: Number.isFinite(data.marketRates.wood) ? data.marketRates.wood : world.marketRates.wood,
+      gold: Number.isFinite(data.marketRates.gold) ? data.marketRates.gold : world.marketRates.gold,
+    };
+  }
+  world.diplomacyLocked = data.diplomacyLocked ?? false;
   world.syncIdCounters();
   return world;
 }

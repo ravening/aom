@@ -89,8 +89,23 @@ export class ComputerPlayer {
       player.add("gold", 0.4 * settings.resourceBonus);
     }
 
-    const workers = world.units.filter((u) => u.owner === this.playerId && u.alive && u.def.role === "worker");
+    const workers = world.units.filter((u) => u.owner === this.playerId && u.alive && u.def.role === "worker" && !world.isCaravan(u));
     const army = this.armyOf(world);
+
+    // Greek computer players pray: while favour runs low, a couple of spare
+    // villagers worship at the Temple instead of gathering.
+    if (player.culture === "greek" && player.resources.favor < 60) {
+      const temple = world.buildings.find(
+        (b) => b.alive && b.complete && b.owner === this.playerId && b.def.id.endsWith("-temple"),
+      );
+      if (temple) {
+        const worshipping = workers.filter((w) => w.state === "worship").length;
+        const spare = workers.filter((w) => w.state === "gather");
+        if (worshipping < 2 && spare.length > 6) {
+          world.worshipOrder(spare.slice(0, 2 - worshipping), temple);
+        }
+      }
+    }
 
     // Idle workers gather from the nearest resource.
     for (const worker of workers) {
@@ -103,7 +118,11 @@ export class ComputerPlayer {
     // Keep the population growing, but stop at a working crew: villagers past
     // the crew fill the population cap and leave no room for soldiers.
     const tc = world.townCenterOf(this.playerId);
-    if (tc && workers.length < MAX_WORKERS && world.popUsed(this.playerId) < world.popCap(this.playerId) - 2) {
+    // Count villagers already in the Town Center queue too: they are not
+    // alive yet, and ignoring them let the crew overshoot its cap by the
+    // whole queue length.
+    const queuedWorkers = tc ? tc.trainQueue.filter((q) => q.unitId === cult.workers[0]).length : 0;
+    if (tc && workers.length + queuedWorkers < MAX_WORKERS && world.popUsed(this.playerId) < world.popCap(this.playerId) - 2) {
       world.train(tc, cult.workers[0]!);
     }
 
@@ -122,10 +141,38 @@ export class ComputerPlayer {
         }
         // Skip expensive military buildings in the archaic age.
         const def = worldBuildCost(defId);
+        // Non-Egyptian markets only exchange resources; the AI saves its wood for the army.
+        if (defId.includes("market") && player.culture !== "egyptian") continue;
         if (player.age === "archaic" && (def.gold ?? 0) > 0 && !defId.includes("house") && !defId.includes("granary") && !defId.includes("storehouse") && !defId.includes("farm")) continue;
         if (this.build(world, player, defId, workers)) {
           this.built.add(defId);
           break; // one site at a time: the crew finishes it before the next goes up
+        }
+      }
+    }
+
+    // Egyptian trade: a second market makes a route worth walking, and a
+    // caravan or two keep gold flowing between them.
+    if (player.culture === "egyptian" && player.age !== "archaic") {
+      const markets = world.buildings.filter(
+        (b) => b.owner === this.playerId && b.alive && b.def.id === "egyptian-market",
+      );
+      const anySite = world.buildings.some((b) => b.owner === this.playerId && b.alive && !b.complete);
+      if (markets.length === 1 && markets[0]!.complete && !anySite) {
+        this.build(world, player, "egyptian-market", workers);
+      }
+      const readyMarkets = markets.filter((b) => b.complete);
+      if (readyMarkets.length >= 2) {
+        const caravans = world.units.filter((u) => u.owner === this.playerId && u.alive && world.isCaravan(u));
+        const queued = readyMarkets.reduce(
+          (total, b) => total + b.trainQueue.filter((q) => q.unitId === "egyptian-caravan").length,
+          0,
+        );
+        if (caravans.length + queued < 2 && world.popUsed(this.playerId) < world.popCap(this.playerId)) {
+          world.train(readyMarkets[0]!, "egyptian-caravan");
+        }
+        for (const caravan of caravans) {
+          if (caravan.state === "idle") world.tradeOrder([caravan]);
         }
       }
     }
@@ -154,6 +201,8 @@ export class ComputerPlayer {
         .flatMap((building) => technologiesFor(building.def.id).map((tech) => ({ building, tech })))
         .filter(({ tech }) => !world.hasTechnology(this.playerId, tech.id))
         .filter(({ tech }) => AGES.indexOf(player.age) >= AGES.indexOf(tech.age))
+        .filter(({ tech }) => tech.culture === undefined || tech.culture === player.culture)
+        .filter(({ tech }) => tech.minorGod === undefined || player.minorGods.includes(tech.minorGod))
         .filter(({ tech }) => (tech.requires ?? []).every((id) => world.hasTechnology(this.playerId, id)))
         .filter(({ tech }) => player.canAfford(tech.cost))
         .sort((a, b) => (a.tech.cost.food ?? 0) + (a.tech.cost.wood ?? 0) + (a.tech.cost.gold ?? 0) - ((b.tech.cost.food ?? 0) + (b.tech.cost.wood ?? 0) + (b.tech.cost.gold ?? 0)));
@@ -332,7 +381,7 @@ export class ComputerPlayer {
   private build(world: World, player: Player, defId: string, workers: readonly Unit[]): boolean {
     const tc = world.townCenterOf(this.playerId);
     if (!tc || workers.length === 0) return false;
-    const cost = worldBuildCost(defId);
+    const cost = world.buildingCostFor(defId, this.playerId);
     if (!player.canAfford(cost)) return false;
     // Find a free spot near the town that the workers can also walk to: a site
     // across a river is a building that never rises.

@@ -65,6 +65,15 @@ interface UnitSlot {
   diedAt: number;
   /** Walk-cycle strength, smoothed 0..1 so a unit eases into and out of a stride. */
   gait: number;
+  /** Stride phase in radians, advanced by how far the drawn unit actually travelled. */
+  phase: number;
+  /** Last drawn position and smoothed speed, so the gait follows real motion
+   *  (path steps, separation shoves, slides) instead of the order state. */
+  lastX: number;
+  lastZ: number;
+  speedSm: number;
+  /** Rendered heading, turned smoothly instead of snapping at tick rate. */
+  headingSm: number;
 }
 
 interface Marker {
@@ -125,7 +134,7 @@ const HIP_HEIGHT = 0.42;
  * below it. A stride that scales with the leg keeps a giant's step long and a
  * man's short without a table of numbers per unit.
  */
-const STRIDE = 0.3;
+const STRIDE = 0.55;
 /** Lowest and highest walking cadence, in radians per world unit travelled. */
 const MIN_CADENCE = 1.2;
 const MAX_CADENCE = 7;
@@ -213,6 +222,9 @@ export class UnitsView {
   private readonly shots: Shot[] = [];
   /** When each unit was last hit, for the red flash and the health bar. */
   private readonly lastHitAt = new Map<number, number>();
+  /** Seconds since the previous update(), for speed-aware gait and turning. */
+  private lastUpdateTime = 0;
+  private frameDt = 0;
   /** Instanced health bars: a dark backing and a coloured fill. */
   private healthBack: InstancedMesh;
   private healthFill: InstancedMesh;
@@ -655,6 +667,8 @@ ${shader.vertexShader}`;
   /** Draws rings under the selected units and refreshes every unit's matrix. */
   update(alpha: number, timeSeconds: number): void {
     const terrain = this.world.terrain;
+    this.frameDt = Math.min(0.1, Math.max(0, timeSeconds - this.lastUpdateTime));
+    this.lastUpdateTime = timeSeconds;
 
     // Return the slots of dead units so new units can reuse them, but keep the
     // body a moment longer so it can fall over instead of blinking out.
@@ -695,7 +709,18 @@ ${shader.vertexShader}`;
         const accent = this.accentMeshes.get(unit.def.model);
         if (!free || free.length === 0 || !body || !accent) continue;
         const index = free.pop()!;
-        this.slots.set(unit.id, { unit, index, model: unit.def.model, diedAt: 0, gait: 0 });
+        this.slots.set(unit.id, {
+          unit,
+          index,
+          model: unit.def.model,
+          diedAt: 0,
+          gait: 0,
+          phase: (unit.id * 1.37) % (Math.PI * 2),
+          lastX: unit.x,
+          lastZ: unit.z,
+          speedSm: 0,
+          headingSm: unit.heading,
+        });
         body.count = Math.max(body.count, index + 1);
         accent.count = Math.max(accent.count, index + 1);
       }
@@ -709,27 +734,56 @@ ${shader.vertexShader}`;
       const dying = diedAt > 0;
       const deathT = dying ? Math.min(1, (timeSeconds - diedAt) / DEATH_SECONDS) : 0;
       const moving = unit.moving && !dying;
+      // The gait follows the distance the drawn unit actually travelled this
+      // frame, not the order state: path steps, separation shoves and slides
+      // all move the body, and legs driven only by "has a path" freeze while
+      // the body glides — the classic skating look, worst in a crowd fight.
+      const cadence = this.cadences.get(unit.def.model) ?? 4;
+      const frameDx = x - slot.lastX;
+      const frameDz = z - slot.lastZ;
+      const frameDist = Math.hypot(frameDx, frameDz);
+      // Cap the stride credit at what this unit could plausibly stride this
+      // frame: separation shoves and one-tick snaps would otherwise spin the
+      // legs through whole cycles while the body barely moves.
+      const maxStride = Math.max(0.02, unit.def.speed * Math.max(this.frameDt, 1 / 60) * 1.6);
+      const gaitDist = Math.min(frameDist, maxStride);
+      slot.phase += gaitDist * cadence;
+      const rawSpeed = this.frameDt > 0 ? gaitDist / this.frameDt : 0;
+      slot.speedSm += (rawSpeed - slot.speedSm) * 0.25;
+      if (slot.speedSm < 0.02) slot.speedSm = 0;
+      slot.lastX = x;
+      slot.lastZ = z;
       // Ships sit in the water and fliers beat their wings rather than stride, so
       // only things that walk get a gait. It eases in and out over a few frames.
-      const walks = moving && unit.def.role !== "ship" && unit.def.flying !== true;
-      slot.gait += ((walks ? 1 : 0) - slot.gait) * 0.22;
+      const walks = !dying && unit.def.role !== "ship" && unit.def.flying !== true;
+      const gaitTarget = walks ? Math.min(1, slot.speedSm / 1.1) : 0;
+      slot.gait += (gaitTarget - slot.gait) * 0.22;
       if (slot.gait < 0.002) slot.gait = 0;
+      // Turn smoothly towards travel (or the sim's facing when standing), at a
+      // bounded rate, instead of snapping heading every 20 Hz tick — and face
+      // the way the body actually moved when shoved sideways in a crowd.
+      let desiredHeading = unit.heading;
+      if (slot.speedSm > 1.1 && frameDist > 0.0001) desiredHeading = Math.atan2(frameDx, frameDz);
+      let headingDiff = desiredHeading - slot.headingSm;
+      while (headingDiff > Math.PI) headingDiff -= Math.PI * 2;
+      while (headingDiff < -Math.PI) headingDiff += Math.PI * 2;
+      const maxTurn = this.frameDt > 0 ? 7 * this.frameDt : Math.PI;
+      slot.headingSm += Math.max(-maxTurn, Math.min(maxTurn, headingDiff));
       // The shader swings the legs; the body keeps a bob and a rock on top of
       // that, which is what still reads as walking from the normal camera
       // distance, where the legs are only a few pixels tall. The bob is driven
       // by the same stride phase as the shader's legs, so body and feet agree.
-      const cadence = this.cadences.get(unit.def.model) ?? 4;
-      const stridePhase = unit.animPhase * cadence;
+      const stridePhase = slot.phase;
       const modelHeight = this.modelHeights.get(unit.def.model) ?? 2;
       const bobAmp = Math.min(0.09, modelHeight * 0.035);
-      const bob = moving ? Math.abs(Math.sin(stridePhase)) * bobAmp * slot.gait : 0;
-      const sway = moving ? Math.sin(stridePhase) * 0.045 * slot.gait : 0;
+      const bob = Math.abs(Math.sin(stridePhase)) * bobAmp * slot.gait;
+      const sway = Math.sin(stridePhase) * 0.045 * slot.gait;
       // A blow is a wind-up, a lunge into the target and a lean: three poses the
       // eye can tell apart, so a standing fight is never a still picture.
       // Ranged units draw back for the shot instead of lunging into it.
       const swing = dying ? 0 : this.swingOf(unit);
       const rangedAttack = unit.def.attack?.ranged === true;
-      const lunge = rangedAttack ? 0 : swing * 0.45;
+      const lunge = rangedAttack ? 0 : swing * 0.3;
       // Ships and flying units ride on/above the water, not the sea floor.
       const isShip = unit.def.role === "ship";
       const isFlying = unit.def.flying === true;
@@ -762,13 +816,13 @@ ${shader.vertexShader}`;
           ? Math.max(heightAt(terrain, x, z), terrain.waterLevel) + 2.2 + rideY
           : heightAt(terrain, x, z) + bob + (moving ? 0 : Math.sin(timeSeconds * 2.1 + idPhase * 1.7) * 0.012);
       this.position.set(
-        x + Math.sin(unit.heading) * lunge,
+        x + Math.sin(slot.headingSm) * lunge,
         groundY + (rangedAttack ? 0 : swing * 0.07) - (dying ? deathT * 0.12 : 0),
-        z + Math.cos(unit.heading) * lunge,
+        z + Math.cos(slot.headingSm) * lunge,
       );
       // Every model faces +Z locally (forward-X models were turned at load),
       // and heading is atan2(dx, dz), so heading alone aims +Z along travel.
-      this.rotation.setFromAxisAngle(this.up, unit.heading);
+      this.rotation.setFromAxisAngle(this.up, slot.headingSm);
       // A walking unit rocks side to side; a melee blow tips it into the target
       // and rolls it, a ranged one leans back for the draw. People fall flat
       // forward; four-legged beasts topple sideways, like real animals.

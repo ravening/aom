@@ -5,6 +5,7 @@
  */
 import { fbm, remapClamped, ridgedNoise } from "./noise";
 import { Rng } from "./rng";
+import { relicDefAt } from "../data/relics";
 
 export interface TerrainOptions {
   /** Number of cells along each side. */
@@ -60,6 +61,8 @@ export interface Prop {
   /** What gathering from this object yields, and how much is left. Rocks have none. */
   readonly resource: "food" | "wood" | "gold" | null;
   amount: number;
+  /** For relic props: which relic this shrine holds. Mutable: a dropped relic moves. */
+  relicId?: string;
 }
 
 /** How much of its resource each prop kind starts with. */
@@ -401,15 +404,17 @@ export function generateProps(terrain: Terrain, seed: number, options: PropOptio
     if (kind === null) continue;
 
     // A few relics are scattered on the island, away from the centre.
+    let relicId: string | undefined;
     if (relicsPlaced < 3 && Math.hypot(x, z) > 25 && rng.next() < 0.004) {
       kind = "relic";
       scale = 1;
+      relicId = relicDefAt(relicsPlaced).id;
       relicsPlaced++;
     }
 
     occupied[cell] = 1;
     const base = PROP_AMOUNT[kind];
-    props.push({ kind, x, z, rotation: rng.range(0, Math.PI * 2), scale, resource: base.resource, amount: base.amount });
+    props.push({ kind, x, z, rotation: rng.range(0, Math.PI * 2), scale, resource: base.resource, amount: base.amount, relicId });
   }
 
   // Gold mines get their own pass: the mixed roll above almost always picks a

@@ -27,6 +27,10 @@ export const ATLANTEAN_BUILDINGS: readonly BuildingDef[] = [
     roles: ["dropOff"], accepts: ["food"], armor: { hack: 0, pierce: 0, crush: 10 }, model: "farm",
   },
   {
+    id: "atlantean-market", name: "Market", cost: { wood: 160 }, buildTime: 18, hitPoints: 900, radius: 2.0,
+    roles: ["dropOff", "technology"], accepts: ["food", "wood", "gold"], armor: { hack: 0, pierce: 0, crush: 10 }, model: "atlanteanMarket",
+  },
+  {
     id: "atlantean-barracks", name: "Barracks", cost: { wood: 110 }, buildTime: 16, hitPoints: 1300, radius: 2.0,
     roles: ["production", "military"], trains: ["atlantean-lancer", "fire-siphon"],
     armor: { hack: 0, pierce: 0, crush: 10 }, model: "atlanteanBarracks",
@@ -59,6 +63,10 @@ export const ATLANTEAN_BUILDINGS: readonly BuildingDef[] = [
   {
     id: "atlantean-wall", name: "Wall", cost: { wood: 6 }, buildTime: 4, hitPoints: 450, radius: 0.7,
     roles: ["military"], armor: { hack: 0, pierce: 0, crush: 16 }, model: "wall",
+  },
+  {
+    id: "atlantean-gate", name: "Gate", cost: { wood: 16 }, buildTime: 6, hitPoints: 400, radius: 1.1,
+    roles: ["military"], armor: { hack: 0, pierce: 0, crush: 16 }, gate: true, model: "gate",
   },
   {
     id: "atlantean-tower", name: "Tower", cost: { wood: 130 }, buildTime: 20, hitPoints: 1200, radius: 1.3,

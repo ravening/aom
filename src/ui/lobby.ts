@@ -45,12 +45,16 @@ export function createLobby(): LobbyResult {
     option.textContent = `${map.name} (${map.type})`;
     mapSelect.appendChild(option);
   }
-  for (const size of MAP_SIZES) {
-    const option = document.createElement("option");
-    option.value = size;
-    option.textContent = size[0]!.toUpperCase() + size.slice(1);
-    if (size !== "normal") sizeSelect.appendChild(option.cloneNode(true) as HTMLOptionElement);
-  }
+  // Rebuild the size list from scratch: index.html already carries the
+  // options, and appending another set used to duplicate Small/Large/Giant.
+  sizeSelect.replaceChildren(
+    ...MAP_SIZES.map((size) => {
+      const option = document.createElement("option");
+      option.value = size;
+      option.textContent = size[0]!.toUpperCase() + size.slice(1);
+      return option;
+    }),
+  );
   for (const mode of GAME_MODES) {
     const option = document.createElement("option");
     option.value = mode.id;
@@ -61,6 +65,7 @@ export function createLobby(): LobbyResult {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "checkbox";
+    input.name = "victory";
     input.value = victory.id;
     input.checked = victory.id === "conquest";
     const span = document.createElement("span");
@@ -87,6 +92,7 @@ export function createLobby(): LobbyResult {
       colorDot.className = "color-dot";
       colorDot.style.background = `#${PLAYER_COLORS[player.color % PLAYER_COLORS.length]!.getHexString()}`;
       colorDot.title = "Click to change colour";
+      colorDot.setAttribute("aria-label", `Player ${player.slot + 1} colour`);
       colorDot.addEventListener("click", () => {
         player.color = (player.color + 1) % PLAYER_COLORS.length;
         // Avoid two players sharing a colour.
@@ -99,6 +105,8 @@ export function createLobby(): LobbyResult {
 
       const nameInput = document.createElement("input");
       nameInput.type = "text";
+      nameInput.name = `player-${player.slot}-name`;
+      nameInput.setAttribute("aria-label", `Player ${player.slot + 1} name`);
       nameInput.value = player.name;
       nameInput.disabled = !player.isComputer && player.slot === 0 ? false : !player.isComputer;
       nameInput.addEventListener("change", () => {
@@ -107,6 +115,8 @@ export function createLobby(): LobbyResult {
       row.appendChild(nameInput);
 
       const cultureSelect = document.createElement("select");
+      cultureSelect.name = `player-${player.slot}-culture`;
+      cultureSelect.setAttribute("aria-label", `Player ${player.slot + 1} civilization`);
       for (const c of allCultures()) {
         const option = document.createElement("option");
         option.value = c.id;
@@ -124,6 +134,8 @@ export function createLobby(): LobbyResult {
       row.appendChild(cultureSelect);
 
       const godSelect = document.createElement("select");
+      godSelect.name = `player-${player.slot}-god`;
+      godSelect.setAttribute("aria-label", `Player ${player.slot + 1} major god`);
       for (const god of majorGodChoices(player.culture)) {
         const option = document.createElement("option");
         option.value = god.id;
@@ -138,6 +150,8 @@ export function createLobby(): LobbyResult {
 
       const teamInput = document.createElement("input");
       teamInput.type = "number";
+      teamInput.name = `player-${player.slot}-team`;
+      teamInput.setAttribute("aria-label", `Player ${player.slot + 1} team`);
       teamInput.min = "1";
       teamInput.max = "4";
       teamInput.value = String(player.team + 1);
@@ -148,6 +162,8 @@ export function createLobby(): LobbyResult {
       row.appendChild(teamInput);
 
       const typeSelect = document.createElement("select");
+      typeSelect.name = `player-${player.slot}-type`;
+      typeSelect.setAttribute("aria-label", `Player ${player.slot + 1} type`);
       const human = document.createElement("option");
       human.value = "human";
       human.textContent = "Human";
@@ -165,6 +181,8 @@ export function createLobby(): LobbyResult {
       row.appendChild(typeSelect);
 
       const diffSelect = document.createElement("select");
+      diffSelect.name = `player-${player.slot}-difficulty`;
+      diffSelect.setAttribute("aria-label", `Player ${player.slot + 1} difficulty`);
       for (const d of DIFFICULTIES) {
         const option = document.createElement("option");
         option.value = d;

@@ -53,6 +53,14 @@ const RING_COLORS: Record<string, string> = {
   storm: "#fff6c9",
   wonder: "#ffe98a",
   "wonder-done": "#fff6c9",
+  implode: "#b98aff",
+  chaos: "#ff9a5a",
+  tartarian: "#ff6a6a",
+  transform: "#ffe9a8",
+  summon: "#a8ffb0",
+  trade: "#ffe98a",
+  "titan-ritual": "#ff9a5a",
+  titan: "#ffb060",
 };
 
 export class EffectsView {

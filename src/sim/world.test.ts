@@ -166,6 +166,52 @@ describe("World creatures: pets and wildlife", () => {
   });
 });
 
+describe("attack approach movement", () => {
+  it("attackers reach and raze a town without teleporting or spinning", () => {
+    const world = new World(flatTerrain(80, 1.5), []);
+    world.addPlayer();
+    world.addPlayer();
+    const mine = world.placeBuilding("greek-town-center", 0, -35, 0);
+    mine.state = "complete";
+    mine.progress = 1;
+    const theirs = world.placeBuilding("greek-town-center", 1, 35, 0);
+    theirs.state = "complete";
+    theirs.progress = 1;
+    // A building cluster around the target town, like a real base: units must
+    // pick their way in without snapping between cells or reversing course.
+    for (const [x, z] of [[-27, -4], [-27, 4], [-42, -5], [-42, 5], [-35, -8], [-35, 8]] as const) {
+      const b = world.placeBuilding("greek-house", 0, x, z);
+      b.state = "complete";
+      b.progress = 1;
+    }
+    const attackers = Array.from({ length: 8 }, (_, i) =>
+      world.spawn(i % 2 === 0 ? "greek-hoplite" : "greek-toxotes", 1, 30 + (i % 3), -3 + i),
+    );
+    world.attackOrder(attackers, mine);
+    let maxStep = 0;
+    let flips = 0;
+    for (let t = 0; t < 20 * 120; t++) {
+      const before = attackers.map((u) => ({ x: u.x, z: u.z, heading: u.heading }));
+      world.tick(1 / 20);
+      attackers.forEach((u, i) => {
+        if (!u.alive) return;
+        const b = before[i]!;
+        const step = Math.hypot(u.x - b.x, u.z - b.z);
+        // One tick may never move a unit further than its stride allows
+        // (plus a separation shove): a bigger jump is a teleport snap.
+        maxStep = Math.max(maxStep, step - u.def.speed * (1 / 20) * 1.5);
+        let dh = u.heading - b.heading;
+        while (dh > Math.PI) dh -= Math.PI * 2;
+        while (dh < -Math.PI) dh += Math.PI * 2;
+        if (Math.abs(dh) > Math.PI / 2) flips++;
+      });
+    }
+    expect(maxStep).toBeLessThanOrEqual(0.15);
+    expect(flips).toBeLessThan(attackers.length * 4);
+    expect(mine.hp).toBeLessThan(mine.def.hitPoints);
+  });
+});
+
 describe("a razed town can be rebuilt", () => {
   it("frees the settlement spot when a Town Center is destroyed", () => {
     const world = new World(flatTerrain(60, 2), []);

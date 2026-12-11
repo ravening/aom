@@ -9,9 +9,11 @@ import { majorGodChoices } from "../data/gods";
 import { allMaps, mapDef } from "../data/maps";
 import { defaultSetup, MAP_SIZES, GAME_MODES, VICTORY_OPTIONS, type GameMode, type GameSetup, type MapSize, type VictoryCondition } from "../data/setup";
 import { unitDef, allUnitDefs } from "../data/units";
+import { relicDefAt } from "../data/relics";
 import { buildMatch, type BuiltMatch } from "../core/match";
 import type { Difficulty } from "../ai/ai";
 import type { Prop, PropKind } from "../sim/terrain";
+import type { TriggerDef } from "../sim/triggers";
 
 export interface Placement {
   kind: "unit" | "building" | "prop";
@@ -43,8 +45,12 @@ export interface Scenario {
   timeLimitMinutes: number;
   allowCheats: boolean;
   revealMap: boolean;
+  /** Locked alliances stand for the whole scenario. */
+  lockDiplomacy?: boolean;
   players: ScenarioPlayer[];
   placements: Placement[];
+  /** Scripted triggers evaluated by the simulation; absent in older scenarios. */
+  triggers?: TriggerDef[];
 }
 
 const SCENARIOS_KEY = "pantheon-clash.scenarios";
@@ -81,6 +87,7 @@ export function scenarioToSetup(sc: Scenario): GameSetup {
     timeLimitMinutes: sc.timeLimitMinutes,
     allowCheats: sc.allowCheats,
     revealMap: sc.revealMap,
+    diplomacyLocked: sc.lockDiplomacy ?? false,
     seed: sc.seed,
     objectives: undefined,
     players: sc.players.map((p, i) => ({
@@ -111,6 +118,7 @@ const PROP_DEFAULTS: Record<PropKind, { resource: "food" | "wood" | "gold" | nul
 export function buildScenarioMatch(sc: Scenario): BuiltMatch {
   const match = buildMatch(scenarioToSetup(sc));
   const world = match.world;
+  let placedRelics = 0;
   for (const p of sc.placements) {
     if (p.kind === "unit") {
       world.spawn(p.defId, p.owner, p.x, p.z);
@@ -131,9 +139,13 @@ export function buildScenarioMatch(sc: Scenario): BuiltMatch {
         scale: 1,
         resource: defaults.resource,
         amount: defaults.amount,
+        relicId: p.defId === "relic" ? relicDefAt(placedRelics++).id : undefined,
       };
       world.props.push(prop);
     }
+  }
+  if (sc.triggers && sc.triggers.length > 0) {
+    world.triggers = JSON.parse(JSON.stringify(sc.triggers)) as TriggerDef[];
   }
   return match;
 }

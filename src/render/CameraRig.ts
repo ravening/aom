@@ -181,7 +181,8 @@ export class CameraRig {
     }
 
     if (this.zoomDelta !== 0) {
-      this.goalDistance = MathUtils.clamp(this.goalDistance * Math.exp(-this.zoomDelta * 0.0011), 16, 150);
+      // Wheel down (positive deltaY) zooms out, wheel up zooms in.
+      this.goalDistance = MathUtils.clamp(this.goalDistance * Math.exp(this.zoomDelta * 0.0011), 16, 150);
       this.zoomDelta = 0;
     }
   }
@@ -193,10 +194,20 @@ export class CameraRig {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key.startsWith("Arrow")) {
-      this.keys.add(event.key);
-      event.preventDefault();
+    if (!event.key.startsWith("Arrow")) return;
+    // Arrow keys aimed at a select or slider belong to that control, so the
+    // player can still operate the settings menus with the keyboard.
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) {
+      return;
     }
+    this.keys.add(event.key);
+    event.preventDefault();
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
@@ -242,6 +253,8 @@ export class CameraRig {
   };
 
   private readonly onWheel = (event: WheelEvent): void => {
+    // Wheel over a HUD panel scrolls that panel instead of zooming the camera.
+    if (event.target !== this.element) return;
     this.zoomDelta += event.deltaY;
     this.autoOrbit = false;
     event.preventDefault();

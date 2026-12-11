@@ -45,6 +45,8 @@ export interface BuildingDef {
   readonly garrisonCapacity?: number;
   /** Must straddle the shoreline: part of the footprint in water, part on land (docks). */
   readonly needsShore?: boolean;
+  /** A gate: passage through it is open to its owner (and allies), barred to enemies. */
+  readonly gate?: boolean;
   /** The Wonder: when finished, the victory countdown starts. */
   readonly wonder?: boolean;
   /** The model built for this building in render/models/buildings.ts. */
@@ -122,6 +124,18 @@ const BUILDING_DEFS: readonly BuildingDef[] = [
     model: "farm",
   },
   {
+    id: "greek-market",
+    name: "Market",
+    cost: { wood: 150 },
+    buildTime: 18,
+    hitPoints: 800,
+    radius: 2.0,
+    roles: ["dropOff", "technology"],
+    accepts: ["food", "wood", "gold"],
+    armor: { hack: 0, pierce: 0, crush: 9 },
+    model: "greekMarket",
+  },
+  {
     id: "greek-barracks",
     name: "Barracks",
     cost: { wood: 100 },
@@ -143,6 +157,18 @@ const BUILDING_DEFS: readonly BuildingDef[] = [
     roles: ["military"],
     armor: { hack: 0, pierce: 0, crush: 15 },
     model: "wall",
+  },
+  {
+    id: "greek-gate",
+    name: "Gate",
+    cost: { wood: 15 },
+    buildTime: 6,
+    hitPoints: 350,
+    radius: 1.1,
+    roles: ["military"],
+    armor: { hack: 0, pierce: 0, crush: 15 },
+    gate: true,
+    model: "gate",
   },
   {
     id: "greek-temple",

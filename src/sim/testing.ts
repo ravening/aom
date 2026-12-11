@@ -25,7 +25,7 @@ export function flatTerrain(cells = 40, cellSize = 2, waterLevel = 0): Terrain {
 }
 
 /** A prop for tests, with the default resource amount of its kind. */
-export function makeProp(kind: PropKind, x: number, z: number, scale = 1): Prop {
+export function makeProp(kind: PropKind, x: number, z: number, scale = 1, relicId?: string): Prop {
   const amounts: Record<PropKind, { resource: "food" | "wood" | "gold" | null; amount: number }> = {
     tree: { resource: "wood", amount: 200 },
     pine: { resource: "wood", amount: 200 },
@@ -36,5 +36,5 @@ export function makeProp(kind: PropKind, x: number, z: number, scale = 1): Prop 
     fish: { resource: "food", amount: 120 },
   };
   const base = amounts[kind];
-  return { kind, x, z, rotation: 0, scale, resource: base.resource, amount: base.amount };
+  return { kind, x, z, rotation: 0, scale, resource: base.resource, amount: base.amount, relicId };
 }
